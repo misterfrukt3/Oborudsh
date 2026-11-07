@@ -190,6 +190,39 @@ class BookingPolicyTest(unittest.TestCase):
         self.assertEqual(len(main.shape_626(room,2)['adminWarnings']),2)
         self.assertEqual(main.shape_626(room,1)['adminWarnings'],[])
 
+    def test_cancelled_equipment_card_hides_scheduling_warning(self):
+        ref = self.request(day='2030-06-01', status='approved')
+        with main.db() as connection:
+            connection.execute("UPDATE requests SET dto_iso='2030-06-02' WHERE id=?", (ref,))
+        active = main.req_card_text(self.state(ref))
+        self.assertIn('выдача сегодня; приём завтра', active)
+        self.assertEqual(active.count('команда может отменить субботнюю заявку'), 1)
+        self.assertNotIn('команда может отказать', active)
+        response = self.call(main.api_req_action, dict(id=ref, action='cancel', comment='Съёмка отменена'))
+        self.assertEqual(response.status, 200)
+        cancelled = main.req_card_text(self.state(ref))
+        self.assertIn('Отменена', cancelled)
+        self.assertNotIn('выдача сегодня', cancelled)
+        self.assertNotIn('приём завтра', cancelled)
+        self.assertNotIn('команда может', cancelled)
+
+    def test_cancelled_studio_card_hides_scheduling_warning(self):
+        ref = self.studio(day='2030-06-01', status='approved')
+        with main.db() as connection:
+            row = connection.execute('SELECT * FROM b626 WHERE id=?', (ref,)).fetchone()
+        active = main.b626_card_text(row)
+        self.assertIn('бронь сегодня', active)
+        self.assertEqual(active.count('команда может отменить субботнюю бронь'), 1)
+        self.assertNotIn('команда может отказать', active)
+        response = self.call(main.api_626_action, dict(id=ref, action='cancel', comment='Съёмка отменена'))
+        self.assertEqual(response.status, 200)
+        with main.db() as connection:
+            row = connection.execute('SELECT * FROM b626 WHERE id=?', (ref,)).fetchone()
+        cancelled = main.b626_card_text(row)
+        self.assertIn('Отменена', cancelled)
+        self.assertNotIn('бронь сегодня', cancelled)
+        self.assertNotIn('команда может', cancelled)
+
     def test_scheduler_never_auto_cancels_or_sends_unclaimed_messages(self):
         Clock.current=datetime(2030,6,4,6,tzinfo=main.MSK)
         refs=[self.request(status=status,day='2030-05-01') for status in ('new','curator','approved')]

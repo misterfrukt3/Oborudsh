@@ -136,9 +136,9 @@ def request_card_message(request_id, status, author, author_ref, date_from, date
         lines.append("%s %s" % (
             markdown_v2_bold("Комментарий:"), markdown_v2_escape(comment),
         ))
-    if late_note:
+    if late_note and status in ("new", "curator", "approved"):
         lines.append("%s %s" % (
-            markdown_v2_bold("⚠️ Внимание:"), markdown_v2_escape(late_note + " — команда может отказать"),
+            markdown_v2_bold("⚠️ Внимание:"), markdown_v2_escape(late_note),
         ))
     if curator:
         lines.append("%s %s" % (
@@ -167,10 +167,10 @@ def studio_card_message(booking_id, status, author, author_ref, day, slot,
             markdown_v2_escape(", ".join(needs) if needs else "без допов"),
         ),
     ]
-    if late_note:
+    if late_note and status in ("new", "approved"):
         lines.append("%s %s" % (
             markdown_v2_bold("⚠️ Внимание:"),
-            markdown_v2_escape(late_note + " — команда может отказать"),
+            markdown_v2_escape(late_note),
         ))
     if curator:
         lines.append("%s %s" % (

@@ -57,13 +57,16 @@ function saveBookingTime(){
   Object.assign(o,{status:'new',curator:null,curMe:false,timeChange:null,approvedBy:null,approvedAt:''});o.history.push(['new','Данные изменены — нужно повторное согласование']);goBack();
 }
 SCREENS.allRequests=()=>{
-  if(!isAdminNow())return {body:'<div class="card sub">Раздел доступен только администраторам.</div>'};
+  if(!isAdminNow())return {body:emptyPanel('Раздел доступен только администраторам.','','lock')};
   const studio=allRequestKind==='626',data=studio?bookings626:requests;
   const list=filterRequests(data.filter(o=>allRequestScope==='active'?!isPastBooking(o):isPastBooking(o)),'all',studio);
-  return {body:`<h1 class="big">Все заявки</h1><div class="seg" role="tablist"><button class="${!studio?'on':''}" onclick="allRequestKind='req';render()">Оборудование</button><button class="${studio?'on':''}" onclick="allRequestKind='626';render()">626</button></div>
-    <div class="seg" role="tablist"><button class="${allRequestScope==='active'?'on':''}" onclick="allRequestScope='active';render()">Активные</button><button class="${allRequestScope==='history'?'on':''}" onclick="allRequestScope='history';render()">Завершённые</button></div>
+  return {body:`${pageHeading('Все заявки','Оборудование и бронирования студии 626.','doc')}
+    <div class="request-tabs"><div class="seg" role="group" aria-label="Тип заявки"><button class="${!studio?'on':''}" aria-pressed="${!studio}" onclick="allRequestKind='req';render()">Оборудование</button><button class="${studio?'on':''}" aria-pressed="${studio}" onclick="allRequestKind='626';render()">Студия 626</button></div>
+    <div class="seg" role="group" aria-label="Состояние заявки"><button class="${allRequestScope==='active'?'on':''}" aria-pressed="${allRequestScope==='active'}" onclick="allRequestScope='active';render()">Активные</button><button class="${allRequestScope==='history'?'on':''}" aria-pressed="${allRequestScope==='history'}" onclick="allRequestScope='history';render()">Завершённые</button></div></div>
     ${requestFilterHtml('all',data,studio)}
-    <div class="request-grid">${list.map(o=>`<div class="card tappable" onclick="navTo('${studio?'studioDetail':'adminReq'}',{id:${o.id}})"><div class="booking-card-title"><b>${studio?'626 №':'ID '}${o.id} · ${escHtml(studio?o.goal:o.event)}</b>${statusPill(o.status,studio?ST626:ST)}</div><p class="sub">${escHtml(o.author)}</p><div class="hud">${studio?fmtIso(o.when)+' · '+o.slot:o.from+' → '+o.to}</div>${nextStep(o,studio)}</div>`).join('')||'<div class="card sub">В этом разделе заявок нет.</div>'}</div>`};
+    <div class="section-heading"><h2 class="sec-label">Результаты</h2><span class="section-count">${list.length}</span></div>
+    <div class="booking-grid">${list.map(o=>bookingListCard(o,studio,true)).join('')||
+      emptyPanel('Заявки не найдены','Попробуйте изменить поиск, фильтры или вкладку.')}</div>`};
 };
 SCREENS.equipmentState=()=>{
   if(!(SRV?SRV.isAdmin:role!=='user'))return {body:'<div class="card sub">Раздел доступен администраторам.</div>'};
@@ -72,9 +75,9 @@ SCREENS.equipmentState=()=>{
   const categories=[...new Set([...items.keys()].map(s=>catOf(s)||'Другое'))].sort((a,b)=>a.localeCompare(b,'ru'));
   const query=equipmentSearch.trim().toLowerCase();
   const visible=[...items].filter(([name,rows])=>(equipmentCategory==='Все'||(catOf(name)||'Другое')===equipmentCategory)&&(!query||[name,itemOf(name)?.full,catOf(name),...rows.flatMap(([r])=>[r.id,r.author,r.curator])].join(' ').toLowerCase().includes(query)));
-  return {body:`<h1 class="big">Что сейчас с оборудованием</h1><div class="seg"><button class="${equipmentScope==='issued'?'on':''}" onclick="equipmentScope='issued';render()">Выдано</button><button class="${equipmentScope==='queue'?'on':''}" onclick="equipmentScope='queue';render()">В очереди на выдачу</button></div>
-    <p class="sub">${equipmentScope==='issued'?'Оборудование удерживается до приёма возврата, включая заявки с отправленными фото.':'Согласованные заявки: состав, даты и кураторы.'}</p>
-    <div class="search"><input id="equipment-search" type="text" maxlength="100" placeholder="Название, категория, человек, ID заявки" value="${escAttr(equipmentSearch)}" oninput="equipmentSearch=this.value;renderKeepFocus()"></div>
+  return {body:`${pageHeading('Что сейчас с оборудованием',equipmentScope==='issued'?'Экземпляры остаются выданными, пока куратор не примет возврат.':'Согласованные заявки, которые ждут выдачи.','box')}
+    <div class="seg" role="group" aria-label="Статус оборудования"><button class="${equipmentScope==='issued'?'on':''}" aria-pressed="${equipmentScope==='issued'}" onclick="equipmentScope='issued';render()">Выдано</button><button class="${equipmentScope==='queue'?'on':''}" aria-pressed="${equipmentScope==='queue'}" onclick="equipmentScope='queue';render()">В очереди на выдачу</button></div>
+    <div class="search"><input id="equipment-search" type="text" maxlength="100" aria-label="Поиск по оборудованию" placeholder="Название, категория, человек, ID" value="${escAttr(equipmentSearch)}" oninput="equipmentSearch=this.value;renderKeepFocus()"></div>
     <div class="chips">${['Все',...categories].map(c=>`<button class="chip-btn ${equipmentCategory===c?'on':''}" onclick="equipmentCategory='${escJs(c)}';render()">${escHtml(c)}</button>`).join('')}</div>
     <div class="sec-label">${visible.length} позиций · ${new Set(visible.flatMap(([,rows])=>rows.map(([r])=>r.id))).size} заявок</div>
     <div class="request-grid">${visible.sort((a,b)=>a[0].localeCompare(b[0],'ru')).map(([name,rows])=>`<div class="card"><div class="booking-card-title"><b>${escHtml(name)}</b><b>× ${rows.reduce((n,[r,q])=>n+q,0)}</b></div>${rows.map(([r,q])=>`<button class="equipment-holder" onclick="navTo('adminReq',{id:${r.id}})"><span><b>ID ${r.id} · ${escHtml(r.author)}</b><span class="hud">${equipmentScope==='issued'?'Вернуть до: '+r.to:'Получение: '+r.from}</span><span class="sub">Куратор: ${escHtml(r.curator||'ещё не назначен')}${r.status==='ret'?' · ждёт приёма возврата':''}</span><span class="hud">${(r.nums?.[name]||[]).length?'Экземпляры: '+r.nums[name].join(', '):''}</span></span><b>× ${q}</b></button>`).join('')}</div>`).join('')||'<div class="card sub">Ничего не найдено. Измените поиск или категорию.</div>'}</div>`};
@@ -87,21 +90,34 @@ function bookingDeps(o){return o.deps?.length?o.deps:o.dep?[o.dep]:[];}
 function bookingItems(o,studio){return studio?(o.needs||[]):(o.items||[]).map(i=>i[0]);}
 function filterRequests(data,key,studio=false){
   const f=requestFilter(key),q=f.search.trim().toLowerCase();
-  const value=o=>({day:(studio?o.when:o.d1Iso)||'',person:o.author||'',dep:bookingDeps(o).join(', '),org:(o.orgs||[]).join(', '),item:bookingItems(o,studio).slice().sort().join(', '),newest:o.id})[f.sort];
+  const sortValue={
+    day:o=>(studio?o.when:o.d1Iso)||'',
+    person:o=>o.author||'',
+    dep:o=>bookingDeps(o).join(', '),
+    org:o=>(o.orgs||[]).join(', '),
+    item:o=>bookingItems(o,studio).slice().sort().join(', '),
+  };
+  const value=sortValue[f.sort]||sortValue.day;
+  const compare=f.sort==='oldest'?(a,b)=>a.id-b.id
+    :f.sort==='newest'?(a,b)=>b.id-a.id
+    :(a,b)=>value(a).localeCompare(value(b),'ru')||String(studio?a.slot:a.t1).localeCompare(String(studio?b.slot:b.t1))||b.id-a.id;
   return data.filter(o=>(!f.dep||bookingDeps(o).includes(f.dep))&&(!f.person||o.author===f.person)&&(!f.org||(o.orgs||[]).includes(f.org))&&
     (!f.day||(studio?o.when===f.day:(o.d1Iso<=f.day&&o.d2Iso>=f.day)))&&(!f.item||bookingItems(o,studio).includes(f.item))&&
     (!q||[o.id,o.author,o.event,o.goal,o.curator,...bookingDeps(o),...(o.orgs||[]),...bookingItems(o,studio)].join(' ').toLowerCase().includes(q)))
-    .sort((a,b)=>f.sort==='newest'?b.id-a.id:String(value(a)).localeCompare(String(value(b)),'ru')||String(studio?a.slot:a.t1).localeCompare(String(studio?b.slot:b.t1))||b.id-a.id);
+    .sort(compare);
 }
 function requestFilterHtml(key,data,studio=false){
   const f=requestFilter(key),uniq=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
+  const orders=[['day','По дате брони'],['newest','По ID · по убыванию'],['oldest','По ID · по возрастанию'],['person','По людям'],['dep','По отделам'],['org','По организациям'],['item','По составу']];
   const select=(field,label,values)=>`<label><span>${label}</span><select id="filter-${key}-${field}" onchange="requestFilter('${key}').${field}=this.value;render()"><option value="">Все</option>${uniq(values).map(v=>`<option value="${escAttr(v)}" ${f[field]===v?'selected':''}>${escHtml(v)}</option>`).join('')}</select></label>`;
-  return `<div class="search"><input id="filter-${key}-search" type="text" maxlength="100" placeholder="ID, название, человек или оборудование" value="${escAttr(f.search)}" oninput="requestFilter('${key}').search=this.value;renderKeepFocus()"></div>
-    <details class="request-filters" ${f.expanded?'open':''} ontoggle="requestFilter('${key}').expanded=this.open"><summary>Фильтры и сортировка</summary><div class="filter-grid">
+  return `<div class="request-toolbar">
+      <div class="search"><input id="filter-${key}-search" data-controlled type="text" maxlength="100" aria-label="Поиск заявок" placeholder="ID, имя или оборудование" value="${escAttr(f.search)}" oninput="requestFilter('${key}').search=this.value;renderKeepFocus()"></div>
+      <select id="filter-${key}-sort" aria-label="Сортировка" onchange="requestFilter('${key}').sort=this.value;render()">${orders.map(([v,l])=>`<option value="${v}" ${f.sort===v?'selected':''}>${l}</option>`).join('')}</select>
+    </div>
+    <details class="request-filters" ${f.expanded?'open':''} ontoggle="if(this.isConnected)requestFilter('${key}').expanded=this.open"><summary>Фильтры</summary><div class="filter-grid">
       ${select('dep','Отдел',data.flatMap(bookingDeps))}${select('person','Человек',data.map(o=>o.author))}${select('org','Организация',data.flatMap(o=>o.orgs||[]))}
       ${select('item',studio?'Дополнительное оборудование':'Состав',data.flatMap(o=>bookingItems(o,studio)))}
-      <label><span>День брони</span><input id="filter-${key}-day" type="date" value="${escAttr(f.day)}" onchange="requestFilter('${key}').day=this.value;render()"></label>
-      <label><span>Сортировка</span><select id="filter-${key}-sort" onchange="requestFilter('${key}').sort=this.value;render()">${[['day','По дням'],['person','По людям'],['dep','По отделам'],['org','По организациям'],['item','По составу'],['newest','Сначала новые']].map(([v,l])=>`<option value="${v}" ${f.sort===v?'selected':''}>${l}</option>`).join('')}</select></label>
+      <label><span>День брони</span><input id="filter-${key}-day" data-controlled type="date" value="${escAttr(f.day)}" onchange="requestFilter('${key}').day=this.value;render()"></label>
       <button class="btn-sm" onclick="delete requestFilters['${key}'];render()">Сбросить фильтры</button></div></details>`;
 }
 function approvalInfo(o){
@@ -116,15 +132,23 @@ function historyToggle(){return `<button class="btn-sm history-toggle" aria-pres
 function settingsEntry(){return isAdminNow()?`<div class="list-item" onclick="navTo('preferences')"><div class="emoji-badge">${uic('wrench',19)}</div><div class="grow">Стартовая страница<div class="sub">что открывать при запуске</div></div><span class="chev">›</span></div>`:'';}
 function openStartPage(d){
   const page=preferences.startPage;
-  const allowed=['adminHub','equipmentState','allRequests','adminCalendar','appeals'];
-  if(d.isAdmin&&(allowed.includes(page)||(page==='seniorHub'&&d.isSenior))){role=page==='seniorHub'?'senior':'admin';resetTo(page);}
-  else{role='user';resetTo('home');}
+  const sections=['equipmentState','allRequests','adminCalendar','appeals'];
+  if(d.isAdmin && sections.includes(page)){
+    role='admin';
+    openLaunchScreen(page, {}, 'adminHub');
+  }else if(d.isAdmin && (page==='adminHub'||(page==='seniorHub'&&d.isSenior))){
+    role=page==='seniorHub'?'senior':'admin';
+    resetTo(page);
+  }else{
+    role='user';
+    resetTo('home');
+  }
 }
 SCREENS.preferences=()=>{
   if(!isAdminNow())return {body:'<div class="card sub">Доступно администраторам.</div>'};
   const pages=[['home','Главная пользователя'],['adminHub','Панель админа'],['equipmentState','Что сейчас с оборудованием'],['allRequests','Все заявки'],['adminCalendar','Недельный календарь'],['appeals','Обращения']];
   if(isSeniorNow())pages.splice(2,0,['seniorHub','Панель старшего']);
-  return {body:`<h1 class="big">Стартовая страница</h1><p class="sub">Выберите, что открывать при обычном запуске бота. Ссылка на конкретную заявку откроет её сразу.</p><div class="start-page-options">${pages.map(([id,label])=>`<button class="check-row ${preferences.startPage===id?'on':''}" aria-pressed="${preferences.startPage===id}" onclick="savePreferences({startPage:'${id}'})"><span class="checkbox" aria-hidden="true">✓</span><span class="grow">${label}</span></button>`).join('')}</div>`};
+  return {body:`${pageHeading('Стартовая страница','Выберите экран для обычного запуска. По ссылке из уведомления сразу откроется нужная заявка.','wrench')}<div class="start-page-options">${pages.map(([id,label])=>`<button class="check-row ${preferences.startPage===id?'on':''}" aria-pressed="${preferences.startPage===id}" onclick="savePreferences({startPage:'${id}'})"><span class="checkbox" aria-hidden="true">✓</span><span class="grow">${label}</span></button>`).join('')}</div>`};
 };
 function appealsEntry(admin=false){
   const list=admin?appeals:appeals.filter(a=>a.me),unread=list.reduce((n,a)=>n+(a.unread||0),0),open=list.filter(a=>a.status==='open').length;
@@ -132,14 +156,14 @@ function appealsEntry(admin=false){
 }
 SCREENS.appeals=()=>{
   const admin=role!=='user'&&isAdminNow(),list=(admin?appeals:appeals.filter(a=>a.me)).filter(a=>a.status===appealScope);
-  return {body:`<h1 class="big">${admin?'Обращения':'Мои обращения'}</h1><div class="seg"><button class="${appealScope==='open'?'on':''}" onclick="appealScope='open';render()">Открытые</button><button class="${appealScope==='closed'?'on':''}" onclick="appealScope='closed';render()">Закрытые</button></div>
-    ${list.map(a=>`<div class="card tappable" onclick="navTo('appealDetail',{id:${a.id}})"><b>№${a.id} · ${escHtml(a.author)}</b>${unreadBadge(a)}<p class="appeal-preview">${escHtml(a.text)}</p><div class="hud">${escHtml(a.createdAt)}</div></div>`).join('')||'<div class="card sub">Обращений пока нет.</div>'}`,mainbtn:!admin?mainBtn('Задать вопрос','startAppeal()'):''};
+  return {body:`${pageHeading(admin?'Обращения':'Мои обращения',admin?'Вопросы пользователей и ответы команды.':'Переписка с командой Оборудыша.','q')}<div class="seg" role="group" aria-label="Состояние обращения"><button class="${appealScope==='open'?'on':''}" aria-pressed="${appealScope==='open'}" onclick="appealScope='open';render()">Открытые</button><button class="${appealScope==='closed'?'on':''}" aria-pressed="${appealScope==='closed'}" onclick="appealScope='closed';render()">Закрытые</button></div>
+    <div class="request-grid">${list.map(a=>`<div class="card tappable" onclick="navTo('appealDetail',{id:${a.id}})"><b>№${a.id} · ${escHtml(a.author)}</b>${unreadBadge(a)}<p class="appeal-preview">${escHtml(a.text)}</p><div class="hud">${escHtml(a.createdAt)}</div></div>`).join('')||emptyPanel(appealScope==='open'?'Открытых обращений нет':'Закрытых обращений пока нет','','q')}</div>`,mainbtn:!admin?mainBtn('Задать вопрос','startAppeal()'):''};
 };
 SCREENS.appealDetail=({id})=>{
   const a=appeals.find(a=>a.id===id),admin=role!=='user'&&isAdminNow();
   if(!a||(!admin&&!a.me))return {body:'<div class="card sub">Обращение недоступно.</div>'};
   return {body:`<h1 class="big">Обращение №${a.id}</h1><div class="card"><b>${escHtml(a.author)}</b><div class="hud">${escHtml(a.createdAt)} · ${a.status==='open'?'Открыто':'Закрыто'}</div><p class="appeal-text">${escHtml(a.text)}</p>${a.photoCount?'<p class="sub">Фото отправлены команде вместе с обращением.</p>':''}${a.closedBy?`<p class="sub">Закрыл: ${escHtml(a.closedBy)} · ${escHtml(a.closedAt)}</p>`:''}</div><div class="card"><div class="chat">${a.chat.map(m=>chatMsg(m,!a.me)).join('')||'<p class="sub">Сообщений пока нет.</p>'}</div>
-    ${a.status==='open'?`<div class="row appeal-reply-row"><input type="text" id="appeal-reply" maxlength="1000" placeholder="${admin?'Ответить автору…':'Сообщение команде…'}"><button class="btn-sm primary" onclick="replyAppeal(${id})">Отправить</button></div>`:''}</div>`,mainbtn:admin?mainBtn(a.status==='open'?'Закрыть обращение':'Открыть снова',`actAppeal(${id},'${a.status==='open'?'close':'reopen'}')`,'secondary'):'',after:()=>markRead('appeal',id)};
+    ${a.status==='open'?chatComposer('appeal-reply',admin?'Ответить автору':'Сообщение команде',`replyAppeal(${id})`):''}</div>`,mainbtn:admin?mainBtn(a.status==='open'?'Закрыть обращение':'Открыть снова',`actAppeal(${id},'${a.status==='open'?'close':'reopen'}')`,'secondary'):'',after:()=>markRead('appeal',id)};
 };
 function replyAppeal(id){
   const text=$('appeal-reply').value.trim();if(!text)return;

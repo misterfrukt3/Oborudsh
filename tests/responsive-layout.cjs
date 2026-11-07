@@ -1,12 +1,12 @@
-/* Visual regression for booking layouts, every visible workflow and Telegram insets.
-   Run against the static prototype on :8745; no backend or credentials are used. */
-const {chromium}=require('playwright');
+/* Run against the static prototype on :8745. Set LAYOUT_ENGINE=webkit for WebKit. */
+const engine=process.env.LAYOUT_ENGINE==='webkit'?'webkit':'chromium';
+const browserType=require('playwright')[engine];
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 
 const BASE=process.env.LAYOUT_BASE_URL||'http://127.0.0.1:8745';
-const OUT=path.resolve('.mac-local/responsive-qa');
+const OUT=path.resolve(engine==='webkit'?'.mac-local/webkit-07':'.mac-local/responsive-qa');
 const LONG_GOALS=[
  'Фотосессия участников сборной Турклуба МГТУ им. Н. Э. Баумана',
  'Обучалка по работе в студии для стажеров',
@@ -164,7 +164,7 @@ async function measure(page,{mode,width,height,dark,label,overlay=false,booking=
   }
   if(booking){
    for(const goal of goals){
-    const title=[...screen.querySelectorAll('b,h1,h2,h3')].find(e=>e.textContent.trim()===goal);
+    const title=[...screen.querySelectorAll('.booking-card[data-booking-id] .booking-title')].find(e=>e.textContent.trim()===goal);
     if(!title){issues.push(`missing production booking title: ${goal.slice(0,30)}`);continue;}
     const card=title.closest('.card'),status=card?.querySelector('.pill'),next=card?.querySelector('.next-step'),button=[...(card?.querySelectorAll('button')||[])].find(e=>e.textContent.includes('Стать куратором'));
     if(!card||!status||!next||!button){issues.push('booking card lacks its status, next step or curator button');continue;}
@@ -200,7 +200,11 @@ async function runSurface(browser,mode,widths,fixture){
    window.Telegram={WebApp:app};
    window.__layoutViewport=()=>{app.viewportStableHeight=innerHeight;app.viewportHeight=innerHeight;for(const name of ['viewportChanged','safeAreaChanged','contentSafeAreaChanged'])for(const callback of callbacks[name]||[])callback({isStateStable:true});};
   },{platform:mode==='telegram-mobile'?'ios':'tdesktop'});
-  await page.route('**/api/**',r=>r.fulfill({json:r.request().url().includes('/api/read')?{ok:true}:fixture}));
+  await page.route('**/api/**',r=>{
+   const path=new URL(r.request().url()).pathname;
+   if(path==='/api/events')return r.fulfill({contentType:'text/event-stream',body:'event: ready\ndata: {}\n\n'});
+   return r.fulfill({json:path==='/api/read'?{ok:true}:fixture});
+  });
  }
  await page.goto(BASE+(mode==='browser'?'':'/?tgWebAppPlatform='+ (mode==='telegram-mobile'?'ios':'tdesktop')));
  await page.waitForFunction(()=>typeof SCREENS!=='undefined'&&cur()?.name!=='boot');
@@ -288,7 +292,7 @@ async function runSurface(browser,mode,widths,fixture){
 }
 
 (async()=>{
- const browser=await chromium.launch({headless:true,...(process.env.PW_CHANNEL?{channel:process.env.PW_CHANNEL}:{})});
+ const browser=await browserType.launch({headless:true,...(engine==='chromium'&&process.env.PW_CHANNEL?{channel:process.env.PW_CHANNEL}:{})});
  try{
   const fixturePage=await browser.newPage();
   await fixturePage.route('**/*',r=>r.request().url().startsWith(BASE)?r.continue():r.abort());
