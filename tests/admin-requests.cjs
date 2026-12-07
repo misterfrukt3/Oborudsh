@@ -30,7 +30,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  assert.equal(await page.locator('.tappable').count()>0,true);
  await page.getByRole('button',{name:'Завершённые',exact:true}).click();
  assert.match(await page.locator('#screen').innerText(),/Закрыта/);
- await page.getByRole('button',{name:'Студия 626',exact:true}).click();
+ await page.getByRole('button',{name:'626',exact:true}).click();
  await page.getByRole('button',{name:'Активные',exact:true}).click();
  await page.locator('.tappable').first().click();
  await page.getByRole('button',{name:'Изменить бронь 626',exact:true}).click();
@@ -49,6 +49,6 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await page.evaluate(()=>{role='user';resetTo('allRequests');});
  assert.match(await page.locator('#screen').innerText(),/только администраторам/);
  await page.evaluate(()=>{role='senior';openStats();});
- assert.match(await page.locator('#screen').innerText(),/Согласовал\s+\d+/);
+ assert.match(await page.locator('#screen').innerText(),/Согласовал:/);
  assert.deepEqual(errors,[]);await browser.close();console.log('Admin requests browser workflow, time changes, equipment state and layouts passed.');
 })().catch(e=>{console.error(e);process.exit(1)});

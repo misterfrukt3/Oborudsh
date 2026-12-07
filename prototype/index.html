@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Оборудыш — прототип Mini App</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="style.css?v=20261107-design">
+<link rel="stylesheet" href="style.css?v=20261105-layout">
 </head>
 <body>
 
@@ -61,7 +61,6 @@ const IN_TG = !!(
    SRV = ответ бэкенда (роли, данные). null — демо-режим на моках (браузер / бэкенд недоступен). */
 let SRV = null;
 const PUBLIC_ADMIN_ONLY = document.documentElement.dataset.adminOnly === "1";
-function bookingPaused(){ return PUBLIC_ADMIN_ONLY || !!SRV?.features?.adminOnly; }
 async function api(path, body, timeoutMs){
   const controller = timeoutMs && window.AbortController ? new AbortController() : null;
   const timer = controller ? setTimeout(()=>controller.abort(), timeoutMs) : null;
@@ -142,21 +141,22 @@ function launchRequestTarget(){
   }
   return TG_QUERY.get("open")==="request" || id ? {id,mode,kind:TG_QUERY.get('kind')||'req'} : null;
 }
-function openLaunchScreen(name, params, parent){
-  stack = [{name:parent, params:{}}];
-  navTo(name, params);
-}
 function openLaunchRequest(d){
   const target = launchRequestTarget();
-  if(!target?.id) return false;
-  const studio = target.kind==="626";
-  const bookings = studio ? bookings626 : requests;
-  if(!bookings.some(booking=>booking.id===target.id)) return false;
-  const admin = target.mode==="admin" && d.isAdmin;
-  role = admin ? (d.isSenior ? "senior" : "admin") : "user";
-  const parent = role==="senior" ? "seniorHub" : role==="admin" ? "adminHub" : "home";
-  const screen = studio ? "studioDetail" : admin ? "adminReq" : "reqDetail";
-  openLaunchScreen(screen, {id:target.id}, parent);
+  if(target?.kind==='626'){
+    if(!bookings626.some(b=>b.id===target.id))return false;
+    if(target.mode==='admin'&&d.isSenior)role='senior';
+    else role='user';
+    resetTo('studioDetail',{id:target.id});return true;
+  }
+  if(!target || !target.id || !requests.some(r=>r.id===target.id)) return false;
+  if(target.mode==="admin" && d.isAdmin){
+    role = d.isSenior?'senior':"admin";
+    resetTo("adminReq", {id:target.id});
+  }else{
+    role = "user";
+    resetTo("reqDetail", {id:target.id});
+  }
   return true;
 }
 /* куратор этой заявки — я? (в демо куратор помечен строкой "@you") */
@@ -205,9 +205,6 @@ const UICONS = {
  doc: SVG_OPEN+'<path d="M6 4h9.5L19 7.5l-2 2.5M6 4v16h14V9.5"/><path d="M9 9.5V4.5"/></svg>',
  refresh: SVG_OPEN+'<path d="M17 12a5 5 0 1 0-10 0"/><path d="M7 12h5"/><path d="M7 9l-3 3 3 3"/></svg>',
  clock: SVG_OPEN+'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3.2 2"/></svg>',
- calendar: SVG_OPEN+'<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M8 4v3m8-3v3M4 10h16m-11 4h2m2 0h2"/></svg>',
- photo: SVG_OPEN+'<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m4 16 4-3 3 2 4-4 5 5"/></svg>',
- send: SVG_OPEN+'<path d="m3 5 18 7-18 7 3-7zm3 7h9"/></svg>',
  arrowRight: SVG_OPEN+'<path d="M5 12h13M14 8l4 4-4 4"/></svg>',
 };
 function uic(name, sz){ return '<span class="svg-ic" style="width:'+(sz||20)+'px;height:'+(sz||20)+'px">'+(UICONS[name]||"")+'</span>'; }
@@ -219,11 +216,11 @@ function timePickerHtml({title="Время",fromId,fromLabel,fromValue,fromTarge
     <span class="time-parts">
       <input class="time-part" data-part="hour" type="text" inputmode="numeric" maxlength="2"
         aria-label="${label}: часы" placeholder="00" value="${parts[0]}"
-        oninput="setTimePart('${target}',this);advanceTimePart(this,event)" onbeforeinput="timePartBeforeInput(this,event)" onkeydown="timePartKey(this,event)" onblur="timePartBlur(this)">
+        oninput="setTimePart('${target}',this);advanceTimePart(this,event)" onbeforeinput="timePartBeforeInput(this,event)" onkeydown="timePartKey(this,event)" onblur="timePartBlur()">
       <span class="time-colon">:</span>
       <input class="time-part" data-part="minute" type="text" inputmode="numeric" maxlength="2"
         aria-label="${label}: минуты" placeholder="00" value="${parts[1]}"
-        oninput="setTimePart('${target}',this);advanceTimePart(this,event)" onbeforeinput="timePartBeforeInput(this,event)" onkeydown="timePartKey(this,event)" onblur="timePartBlur(this)">
+        oninput="setTimePart('${target}',this);advanceTimePart(this,event)" onbeforeinput="timePartBeforeInput(this,event)" onkeydown="timePartKey(this,event)" onblur="timePartBlur()">
     </span>
   </div>`;
   };
@@ -256,21 +253,12 @@ function setTimePart(target,input){
   const minute=host.querySelector('[data-part="minute"]').value;
   const valid=hour!==""&&minute!==""&&Number(hour)<=23&&Number(minute)<=59;
   setTimeTarget(target,valid?hour.padStart(2,"0")+":"+minute.padStart(2,"0"):"");
-  const button=$('actions').querySelector('.mainbtn');
-  if(!button)return;
-  if(target.startsWith('timeEdit')){
-    button.disabled=!(timeEdit.t1&&timeEdit.t2&&timeEdit.d1&&timeEdit.d2);
-    return;
+  const button=document.querySelector(".mainbtn");
+  if(button){
+    button.disabled=target.startsWith('timeEdit') ? !(timeEdit.t1&&timeEdit.t2&&timeEdit.d1&&timeEdit.d2) : target.startsWith("wiz626")
+      ?!(wiz626.day&&wiz626.from&&wiz626.to&&wiz626.goal.trim()&&!studioTimeError()&&!studioBusyConflict())
+      :!(wiz.d1&&wiz.d2&&wiz.t1&&wiz.t2&&!dateBlock());
   }
-  const studio=target.startsWith('wiz626');
-  const error=studio?studioTimeError():dateBlock();
-  const conflict=studio&&studioBusyConflict();
-  const warnings=$('booking-time-warnings');
-  const message=timeWarningsHtml(error,studio?studioWarnings():dateSoftWarnings(),conflict);
-  if(warnings.innerHTML!==message)warnings.innerHTML=message;
-  button.disabled=studio
-    ?!(wiz626.day&&wiz626.from&&wiz626.to&&wiz626.goal.trim()&&!error&&!conflict)
-    :!(wiz.d1&&wiz.d2&&wiz.t1&&wiz.t2&&!error);
 }
 function focusTimePart(input,direction,select=false,atStart=false){
   const parts=[...input.closest('.time-picker').querySelectorAll('.time-part')];
@@ -301,8 +289,11 @@ function advanceTimePart(input,event){
   if(Number(input.value)>max) return;
   focusTimePart(input,1,true);
 }
-function timePartBlur(input){
-  if(input.value&&!input.classList.contains('invalid'))input.value=input.value.padStart(2,'0');
+function timePartBlur(){
+  setTimeout(()=>{
+    if(document.activeElement?.tagName==='BUTTON')return;
+    if(!document.activeElement||!document.activeElement.classList.contains("time-part")) render();
+  },120);
 }
 /* фото оборудования: локальный файл prototype/img/<Короткое имя>.avif (точно как в каталоге).
    Нет файла — остаётся SVG-иконка категории. */
@@ -514,58 +505,17 @@ function toast(txt, ms){
   $("phone").appendChild(t);
   setTimeout(()=>t.remove(), ms||2600);
 }
-const clickableItems='div.list-item[onclick],div.action-big[onclick],div.action-half[onclick],div.card.tappable[onclick],.eq-item .grow[onclick]';
-function enableClickableItems(root){
-  root.querySelectorAll(clickableItems).forEach(el=>{
-    el.tabIndex=0;
-    el.setAttribute('role','button');
-    el.addEventListener('keydown',event=>{
-      if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();el.click();}
-    });
-  });
-}
-const overlay=$('overlay');
-const dialogBackground=document.querySelectorAll('.proto-bar,.tg-top,#desktop-back,#screen,#actions');
-let openDialog=null,dialogOpener=null,dialogOrigin='';
-new MutationObserver(()=>{
-  const dialog=overlay.querySelector('.sheet,.modal');
-  if(dialog===openDialog)return;
-  if(dialog&&!openDialog){
-    dialogOpener=document.activeElement;
-    dialogOrigin=_scrKey;
-  }
-  dialogBackground.forEach(el=>el.inert=!!dialog);
-  openDialog=dialog;
-  if(dialog){
-    dialog.setAttribute('role','dialog');
-    dialog.setAttribute('aria-modal','true');
-    const heading=dialog.querySelector('h1,h2,h3');
-    if(heading&&!dialog.hasAttribute('aria-labelledby')){
-      heading.id=heading.id||'dialog-heading';
-      dialog.setAttribute('aria-labelledby',heading.id);
-    }
-    enableClickableItems(dialog);
-    dialog.tabIndex=-1;
-    dialog.focus({preventScroll:true});
-  }else if(dialogOpener&&dialogOrigin===_scrKey){
-    const action=dialogOpener.getAttribute('onclick');
-    const restored=dialogOpener.isConnected?dialogOpener:dialogOpener.id?$(dialogOpener.id)
-      :action&&[...$('screen').querySelectorAll('[onclick]')].find(el=>el.getAttribute('onclick')===action);
-    restored?.focus({preventScroll:true});
-    dialogOpener=null;
-  }
-}).observe(overlay,{childList:true});
+/* Escape закрывает шторку/модалку (обе живут в #overlay), Tab внутри неё не убегает наружу */
 document.addEventListener("keydown", e=>{
-  if(!openDialog)return;
-  if(e.key==='Escape'){e.preventDefault();overlay.innerHTML='';return;}
-  if(e.key!=='Tab')return;
-  const focusable=[...openDialog.querySelectorAll('button,[href],input,select,textarea,[tabindex]')]
-    .filter(el=>el.tabIndex>=0&&!el.disabled&&el.getClientRects().length);
-  const first=focusable[0],last=focusable.at(-1),active=document.activeElement;
-  if(!first){e.preventDefault();return;}
-  if(e.shiftKey?(active===first||active===openDialog||!openDialog.contains(active)):active===last){
-    e.preventDefault();
-    (e.shiftKey?last:first).focus();
+  const ov = $("overlay");
+  if(!ov || !ov.firstElementChild) return;
+  if(e.key==="Escape"){ ov.innerHTML=""; render(); return; }
+  if(e.key==="Tab"){
+    const f = ov.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])');
+    if(!f.length) return;
+    const first = f[0], last = f[f.length-1];
+    if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
   }
 });
 
@@ -611,7 +561,7 @@ function render(){
   /* Позиция сохраняется при перерисовке и возвращении на экран или вкладку. */
   /* введённый текст переживает перерисовку (чат, комментарии, поиск) */
   const inputs = {};
-  if(same) scr.querySelectorAll("input[id]:not([data-controlled]),textarea[id]:not([data-controlled])").forEach(el=>{
+  if(same) scr.querySelectorAll("input[id],textarea[id]").forEach(el=>{
     inputs[el.id] = {v:el.value, f:document.activeElement===el, s:el.selectionStart};
   });
   scr.innerHTML = '<div class="screen-inner'+(same?" nofade":"")+'">'+out.body+'</div>';
@@ -619,7 +569,13 @@ function render(){
   $('actions').hidden=!out.mainbtn;
   hideProductionUi(scr);
   hideProductionUi($('actions'));
-  enableClickableItems(scr);
+  scr.querySelectorAll('div.list-item[onclick],div.action-big[onclick],div.action-half[onclick],div.card.tappable[onclick],.eq-item .grow[onclick]').forEach(el=>{
+    el.tabIndex=0;
+    el.setAttribute('role','button');
+    el.addEventListener('keydown',event=>{
+      if(event.target===el&&(event.key==='Enter'||event.key===' ')){event.preventDefault();el.click();}
+    });
+  });
   for(const id in inputs){
     const el = $(id);
     if(el && !el.value){ el.value = inputs[id].v;
@@ -646,26 +602,11 @@ function syncProfileRolesOverflow(){
 function mainBtn(label, fn, cls, disabled){
   return '<div class="mainbtn-wrap"><button class="mainbtn '+(cls||"")+'" onclick="'+fn+'" '+(disabled?"disabled":"")+'>'+label+'</button></div>';
 }
-function pageHeading(title, description='', iconName=''){
-  return `<header class="page-heading">${iconName?`<span class="page-icon" aria-hidden="true">${uic(iconName,23)}</span>`:''}<div class="grow"><h1 class="big">${title}</h1>${description?`<p class="sub">${description}</p>`:''}</div></header>`;
-}
-function emptyPanel(title, description='', iconName='doc'){
-  return `<div class="card empty-panel"><span class="empty-icon" aria-hidden="true">${uic(iconName,22)}</span><div><b>${title}</b>${description?`<p class="sub">${description}</p>`:''}</div></div>`;
-}
-function chatComposer(id,placeholder,action){
-  return `<form class="chat-composer" onsubmit="event.preventDefault();${action}">
-    <input type="text" id="${id}" maxlength="1000" aria-label="${placeholder}" placeholder="${placeholder}…">
-    <button class="btn-sm primary" aria-label="Отправить" type="submit">${uic('send',19)}</button></form>`;
-}
 function statusPill(st, dict){
   const s = (dict||ST)[st];
-  return `<span class="pill booking-status" data-status="${st}"><span class="dot" aria-hidden="true"></span>${s.l}</span>`;
+  return '<span class="pill" style="background:color-mix(in srgb,'+s.c+' 14%,transparent);color:'+s.c+'"><span class="dot" style="background:'+s.c+'"></span>'+s.l+'</span>';
 }
-function bookingWarning(o){
-  return o.lateNote&&['new','curator','approved'].includes(o.status)
-    ? `<div class="kit-warn">${escHtml(o.lateNote)}</div>` : '';
-}
-function nextStep(o,studio=false,showTime=true){
+function nextStep(o,studio=false){
   if(["closed","canceled","rejected"].includes(o.status))return "";
   const start=studio?fmtIso(o.when)+", "+o.slot.split(/[–—-]/)[0]:o.from;
   const end=studio?fmtIso(o.when)+", "+o.slot.split(/[–—-]/)[1]:o.to;
@@ -690,32 +631,17 @@ function nextStep(o,studio=false,showTime=true){
     else if(o.status==="ret")action="Проверьте фото и примите возврат";
     else if(o.status==="approved"&&!studio)action="Выдайте "+start;
   }
-  return `<div class="next-step"><b>${escHtml(action)}</b>${showTime?`<div class="booking-time">${escHtml(deadline)}</div>`:''}<div class="sub">Куратор: ${escHtml(o.curator||"ещё не назначен")}</div></div>`;
+  return `<div class="next-step"><b>${escHtml(action)}</b><div class="booking-time">${escHtml(deadline)}</div><div class="sub">Куратор: ${escHtml(o.curator||"ещё не назначен")}</div></div>`;
 }
 function studioSummaryCard(b,actions){
   return `<article class="card booking-card" data-booking-id="${b.id}">
     <header class="booking-card-head"><h2 class="booking-title">${escHtml(b.goal)}</h2>
-      <div class="booking-meta"><span>626 №${b.id} · ${escHtml(b.author)}</span><span>${fmtIso(b.when)} · ${escHtml(b.slot)}</span></div>
+      <div class="booking-meta"><span>${escHtml(b.author)}</span><span>${fmtIso(b.when)} · ${escHtml(b.slot)}</span></div>
     </header>
     <div class="booking-card-status">${statusPill(b.status,ST626)}</div>
     ${b.needs?.length?`<p class="sub">${escHtml(b.needs.join(', '))}</p>`:''}
-    ${nextStep(b,true,false)}<div class="booking-card-actions">${actions}</div>
+    ${nextStep(b,true)}<div class="booking-card-actions">${actions}</div>
   </article>`;
-}
-function bookingListCard(o,studio=false,admin=false){
-  const title=escHtml(studio?o.goal:o.event)||'Без названия';
-  const date=studio?fmtIso(o.when)+' · '+o.slot:o.from+' → '+o.to;
-  const info=admin?escHtml(o.author):studio?escHtml((o.needs||[]).join(', ')):itemsTitle(o.items);
-  const view=studio?'studioDetail':admin?'adminReq':'reqDetail';
-  return `<div class="card booking-card tappable" onclick="navTo('${view}',{id:${o.id}})">
-    <div class="booking-card-head">
-      <div class="booking-id"><span>${studio?'Студия 626 · №':'Оборудование · ID '}${o.id}</span>${unreadBadge(o)}</div>
-      <h2 class="booking-title">${title}</h2>
-      <div class="booking-meta">${info?`<span>${info}</span>`:''}<span>${escHtml(date)}</span></div>
-    </div>
-    <div class="booking-card-status">${statusPill(o.status,studio?ST626:ST)}</div>
-    ${nextStep(o,studio,false)}
-  </div>`;
 }
 function itemsTitle(items){
   return escHtml(items[0]?.[0]||"") + (items.length>1 ? " +"+(items.length-1) : "");
@@ -751,11 +677,11 @@ function agreeRules(){
 SCREENS.rules = (p) => ({
   body:`
    <div class="card rules">
-    ${pageHeading('Регламент','Правила бронирования и возврата.','book')}
+    <h1 class="big">📘 Регламент</h1>
     ${p.readonly?"":'<p class="sub" style="margin-bottom:12px">Шаг 1 из 2 — прочитайте и согласитесь. Перед регистрацией загляните в методичку ниже.</p>'}
     <p style="margin-top:10px"><b>●</b> Заявки оформляются только через приложение; профиль должен быть корректным (ФИО полностью, организация/отдел).</p>
     <p><b>●</b> Оборудование можно запросить начиная с сегодняшнего дня. Карты памяти и SSD — отдельной заявкой.</p>
-    <p><b>●</b> По воскресеньям выдача, возврат и бронирование 626 недоступны. По понедельникам студию можно забронировать с 14:00.</p>
+    <p><b>●</b> Воскресенье и любое время доступны, но срочную или нестандартную заявку команда может отклонить.</p>
     <p><b>●</b> При сдаче оборудования и студии 626 обязательны фотографии.</p>
     <p><b>●</b> Возвращайте технику в том же виде: «сломал — починил, потерял — купил». Сломалось — сразу сообщайте.</p>
     <p><b>●</b> Команда может отменить заявку при некорректном заполнении; за нарушения — временная блокировка. Студию 626 согласуют старшие админы.</p>
@@ -765,7 +691,8 @@ SCREENS.rules = (p) => ({
 });
 SCREENS.manual = () => ({
   body:`
-   ${pageHeading('Методичка','Как пользоваться Оборудышем.','book')}
+   <h1 class="big">📘 Методичка</h1>
+   <p class="sub" style="margin-bottom:8px">Коротко — как пользоваться Оборудышем.</p>
    <div class="card rules">
     <div class="sec-label" style="margin-top:0">⭐ Важное</div>
     <p><b>Регистрация:</b> ФИО полностью (три слова), организация(и), для Media BMSTU — отдел, и твоя роль. Участников Media BMSTU и студсоветов бот сверяет со списками; кого нет — проверит старший вручную. Отклонили — увидишь причину и подашь заново.</p>
@@ -776,7 +703,7 @@ SCREENS.manual = () => ({
    <div class="card rules">
     <div class="sec-label" style="margin-top:0">📖 Подробно</div>
     <p><b>Роли:</b> СО/ССФ, стажёр и активист. Часть техники — только активистам (или «ответственный за медиа»), отдельные позиции — только старшим.</p>
-    <p><b>Статусы:</b> Новая → Согласована → Выдана → Возврат на проверке → Закрыта. До выдачи заявку можно изменить или отменить. После изменений потребуется повторное согласование.</p>
+    <p><b>Статусы:</b> Новая → Назначен куратор → Согласована → Выдана → Возврат на проверке → Закрыта. До согласования заявку можно редактировать и отменять.</p>
     <p><b>Повтор и наборы:</b> завершённую заявку можно повторить одной кнопкой; частые комплекты — сохранить в «Мои наборы».</p>
     <p><b>Переписка:</b> в карточке заявки есть чат с куратором, у сообщений видна подпись (кто пишет); сообщения старшего — красным. Непрочитанные подсвечиваются счётчиком.</p>
     <p><b>Студия 626:</b> отдельная заявка, согласуют старшие, ведёт куратор; при сдаче — фото убранной аудитории.</p>
@@ -941,8 +868,8 @@ SCREENS.regWait = () => ({
 });
 SCREENS.boot = () => ({ body:'<div class="card empty-state"><div class="ico pulse">📦</div><h1 class="big">Оборудыш</h1><p class="sub" style="margin-top:6px">Загрузка…</p></div>' });
 SCREENS.adminOnly = () => ({
-  body:emptyPanel("Оборудыш временно доступен только администраторам",
-    IN_TG ? "Новые заявки пока не принимаются." : "Администраторы могут открыть приложение в Telegram.", "lock")
+  body:'<div class="card empty-state"><h1 class="big">Оборудыш временно доступен только администраторам</h1>' +
+    (IN_TG ? '' : '<p class="sub" style="margin-top:6px">Администраторы могут открыть приложение в Telegram.</p>') + '</div>'
 });
 SCREENS.bootError = (p) => ({
   body:`<div class="card empty-state"><div class="ico">!</div><h1 class="big">Не удалось загрузить приложение</h1><p class="sub" style="margin-top:6px">Проверьте интернет и попробуйте ещё раз.</p>${p.error?`<p class="sub" style="margin-top:10px">${escHtml(p.error)}</p>`:""}</div>`,
@@ -980,7 +907,6 @@ SCREENS.home = () => {
     (role!=="user"?'<span class="role-chip hl">'+(role==="senior"?"старший админ":"админ")+'</span>':"");
   return {
     body:`
-      <div class="card home-profile">
       <div class="profile-header">
         ${profile.photo
           ? '<div class="avatar" style="background:url('+profile.photo+') center/cover"></div>'
@@ -998,35 +924,54 @@ SCREENS.home = () => {
         <button id="profile-roles-toggle" class="profile-roles-toggle" aria-expanded="${profileRolesExpanded}" onclick="toggleProfileRoles()" hidden>${profileRolesExpanded?"Скрыть":"Показать ещё"}</button>
       </div>
 
-      </div>
-
       ${SRV&&SRV.inventoryActive?'<div class="inventory-alert"><b>Инвентаризация идёт</b><span>Бронирование и выдача оборудования временно приостановлены.</span></div>':""}
       ${inventory&&inventory.active&&inventory.isParticipant?'<div class="action-big inventory-entry" onclick="navTo(\'inventoryHub\')"><span class="ic">'+uic("doc",24)+'</span><div class="grow"><b>Продолжить инвентаризацию</b><span>'+inventory.summary.checked+' из '+inventory.summary.total+' экземпляров проверено</span></div><span class="chev">›</span></div>':""}
 
-      <div class="home-actions">
-        ${!bookingPaused()? `<div class="action-big" onclick="startWizard()">
-          <span class="ic">${uic("box",24)}</span>
-          <div class="grow"><b>Забронировать оборудование</b><span>Выбрать даты и собрать комплект</span></div>
-          <span class="chev">›</span>
-        </div>` : ""}
-        <div class="action-half" onclick="navTo('studio')"><span class="ic">${uic("studio",24)}</span><div class="grow"><b>Студия 626</b><span class="sub">${bookingPaused()?"Посмотреть расписание":"Посмотреть расписание и забронировать"}</span></div><span class="chev">›</span></div>
+      <div class="action-big" onclick="startWizard()">
+        <span class="ic">${uic("box",24)}</span>
+        <div class="grow"><b>Забронировать оборудование</b><span>каталог · календарь · корзина</span></div>
+        <span style="font-size:18px">›</span>
       </div>
       ${SHOW_MEDIA_TRIP&&(!SRV || SRV.mediaTrip?.allowed)?`<div class="action-big" onclick="navTo('mediaTrip')"><span class="ic">${uic('box',24)}</span><div class="grow"><b>Медиа выезд</b><span>команды · блоки · рентал</span></div><span class="chev">›</span></div>`:''}
+      <div class="row" style="gap:8px;align-items:stretch">
+        <div class="action-half" onclick="navTo('studio')"><span class="ic">${uic("studio",21)}</span><b>Студия 626</b></div>
+        <div class="action-half" onclick="navTo('rules',{readonly:true})"><span class="ic">${uic("book",21)}</span><b>Регламент</b></div>
+      </div>
 
-      ${!bookingPaused()&&readDraft()?'<div class="card draft-card"><div class="grow"><b>Черновик заявки</b><p class="sub">Даты, корзина и детали сохранены.</p></div><div class="btnrow"><button class="btn-sm primary" onclick="restoreDraft()">Продолжить</button><button class="btn-sm" onclick="clearDraft();render()">Удалить</button></div></div>':""}
-      <div class="section-heading"><h2 class="sec-label grow">Мои активные брони</h2><span class="section-count">${active.length+my626.length}</span></div>
-      ${active.length||my626.length?`<div class="booking-grid">${active.map(r=>bookingListCard(r)).join('')}${my626.map(b=>bookingListCard(b,true)).join('')}</div>`
-        :emptyPanel('Активных броней пока нет','Здесь появятся заявки на оборудование и студию 626.','calendar')}
+      ${readDraft()?'<div class="card"><b>Черновик заявки</b><p class="sub">Даты, корзина и детали сохранены.</p><button class="btn-sm primary" onclick="restoreDraft()">Продолжить</button><button class="btn-sm" onclick="clearDraft();render()">Удалить</button></div>':""}
+      <div class="sec-label">Мои активные брони</div>
+      ${active.length? '<div class="booking-grid">'+active.map(r=>`
+        <div class="list-item" onclick="navTo('reqDetail',{id:${r.id}})">
+          <div class="emoji-badge">${uic("box",19)}</div>
+          <div class="grow">
+            <div style="font-weight:600;font-size:14.5px">${itemsTitle(r.items)}${unreadBadge(r)}</div>
+            <div class="hud" style="margin-top:4px">${escHtml(r.event)} · ${r.from} → ${r.to}</div>
+            ${statusPill(r.status)}${nextStep(r)}
+          </div>
+        </div>`).join("")+'</div>'
+      : '<div class="card sub" style="text-align:center">Активных броней нет — самое время что-нибудь снять 🎬</div>'}
+      <div class="booking-grid">${my626.map(b=>`
+        <div class="list-item" style="margin-top:8px;border-radius:14px" onclick="navTo('studioDetail',{id:${b.id}})">
+          <div class="emoji-badge">${uic("studio",19)}</div>
+          <div class="grow"><div style="font-weight:600;font-size:14.5px">Аудитория 626${unreadBadge(b)}</div>
+          <div class="hud" style="margin-top:4px">${fmtIso(b.when)} · ${b.slot}</div></div>
+          ${statusPill(b.status,ST626)}${nextStep(b,true)}
+        </div>`).join("")}</div>
 
-      <div class="section-heading"><h2 class="sec-label grow">История броней</h2>${historyToggle()}</div>
-      ${preferences.showPast?(past.length||past626.length?`<div class="booking-grid">${past.map(r=>bookingListCard(r)).join('')}${past626.map(b=>bookingListCard(b,true)).join('')}</div>`
-        :emptyPanel('История пока пуста','Здесь появятся завершённые и отменённые брони.')):''}
+      <div class="section-heading"><div class="sec-label grow">История броней</div>${historyToggle()}</div>
+      ${preferences.showPast?`<div>${past.map(r=>`
+        <div class="list-item" onclick="navTo('reqDetail',{id:${r.id}})">
+          <div class="emoji-badge" style="opacity:.6">${uic("done",19)}</div>
+          <div class="grow"><div style="font-size:14px">${itemsTitle(r.items)}</div>
+          <div class="hud">${r.takenAt?'взял '+r.takenAt+' · вернул '+(r.returnedAt||"—"):r.from+" → "+r.to}</div></div>
+          <span class="chev">›</span>
+        </div>`).join("") || (past626.length?'':'<div class="card sub">Пока пусто</div>')}
+        ${past626.map(b=>`<div class="list-item" onclick="navTo('studioDetail',{id:${b.id}})"><div class="emoji-badge">${uic('studio',19)}</div><div class="grow"><b>${escHtml(b.goal)}</b><div class="hud">626 · ${fmtIso(b.when)} · ${b.slot}</div></div>${statusPill(b.status,ST626)}</div>`).join('')}</div>`:''}
 
       <div class="sec-label">Ещё</div>
       <div>
         <div class="list-item" onclick="startAppeal()"><div class="emoji-badge">${uic("q",19)}</div><div class="grow">Задать вопрос<div class="sub">команде оборудыша, можно анонимно</div></div><span class="chev">›</span></div>
         ${appealsEntry()}${settingsEntry()}
-        <div class="list-item" onclick="navTo('rules',{readonly:true})"><div class="emoji-badge">${uic("book",19)}</div><div class="grow">Регламент<div class="sub">правила бронирования и сдачи</div></div><span class="chev">›</span></div>
       </div>
 
       ${(!SRV || SRV.isAdmin) ? (()=>{
@@ -1049,7 +994,7 @@ function startAppeal(){ appealText=""; appealAnon=false; appealPhotos.length=0; 
 function openQuestion(){
   $("overlay").innerHTML = `
     <div class="sheet-veil" onclick="closeSheet()"></div>
-    <div class="sheet"><div class="grab"></div><h3>${uic('q',19)} Задать вопрос</h3>
+    <div class="sheet"><div class="grab"></div><h3>❓ Задать вопрос</h3>
       <textarea rows="3" id="q-text" maxlength="500" placeholder="Напишите обращение свободным текстом…" oninput="appealText=this.value">${escHtml(appealText)}</textarea>
       <div class="check-row ${appealAnon?"on":""}" id="q-anon" ${chkA(appealAnon)} style="margin-top:10px;border-radius:14px" onclick="appealAnon=!appealAnon; if(appealAnon) appealPhotos.length=0; openQuestion()">
         <span class="checkbox">✓</span><span class="grow">Отправить анонимно</span>
@@ -1210,11 +1155,6 @@ function pointWarnings(iso,time,label){
   return warnings;
 }
 function softWarningsHtml(warnings){return warnings.map(w=>`<div class="kit-warn"><b>${escHtml(w)}${w.includes('команда может')?'':' — команда может отказать'}</b></div>`).join('');}
-function timeWarningsHtml(error,warnings,conflict=false){
-  return (error?`<div class="kit-warn"><b>${escHtml(error)}</b></div>`:'')+
-    (conflict?'<div class="kit-warn"><b>Этот интервал уже занят.</b></div>':'')+
-    softWarningsHtml(warnings);
-}
 function validTimeValue(value){
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value||"");
 }
@@ -1245,29 +1185,23 @@ function wizDates(){
   return {
     body: wizSteps()+`
       <h1 class="big">Когда берёте?</h1>
-      <div class="booking-form-grid">
-        <section class="booking-form-dates" aria-labelledby="wiz-dates-heading">
-          <h2 class="sec-label" id="wiz-dates-heading">Даты выдачи и возврата</h2>
-          <p class="sub booking-form-hint">Сначала выберите день выдачи, затем день возврата. Цвет точки показывает загруженность дня.</p>
-          ${!isAdminNow()?'<p class="sub booking-form-hint">Подать заявку можно за 7 дней до выдачи.</p>':''}
-          ${calHtml({month:wiz.month, sel1:wiz.d1, sel2:wiz.d2, pickFn:"wizPick", navFn:"wizNavMonth",disabledDay:iso=>equipmentDayClosed(iso)||((!wiz.d1||wiz.d2)&&!isAdminNow()&&iso>isoPlus(7))})}
-          ${crossMonth?'<p class="sub booking-form-note">Бронь с '+fmtIso(wiz.d1)+' по '+fmtIso(wiz.d2)+'. Проверим занятость на весь период.</p>':""}
-        </section>
-        <div class="booking-form-side">
-          ${timePickerHtml({
-            title:"Время выдачи и возврата",
-            fromId:"wiz-t1", fromLabel:"Получение", fromValue:wiz.t1,
-            fromTarget:"wiz.t1",
-            toId:"wiz-t2", toLabel:"Возврат", toValue:wiz.t2,
-            toTarget:"wiz.t2"
-          })}
-          <div id="booking-time-warnings" aria-live="polite">${timeWarningsHtml(block,soft)}</div>
-          <h2 class="sec-label">Опции</h2>
-          <div class="check-row ${wiz.media?"on":""}" ${chkA(wiz.media)} onclick="wiz.media=!wiz.media;render()">
-            <span class="checkbox">✓</span>
-            <div class="grow">Ответственный за медиа<div class="sub">Открывает оборудование для активистов</div></div>
-          </div>
-        </div>
+      <p class="sub" style="margin-bottom:12px">Первый тап — дата взятия, второй — возврата. Можно через месяц: листайте стрелками. Точка — загруженность дня.</p>
+      ${!isAdminNow()?'<p class="sub">Подать заявку можно за 7 дней до выдачи.</p>':''}
+      ${calHtml({month:wiz.month, sel1:wiz.d1, sel2:wiz.d2, pickFn:"wizPick", navFn:"wizNavMonth",disabledDay:iso=>equipmentDayClosed(iso)||((!wiz.d1||wiz.d2)&&!isAdminNow()&&iso>isoPlus(7))})}
+      ${crossMonth?'<div class="card" style="margin-top:10px"><p class="sub">📅 Бронь через месяц: '+fmtIso(wiz.d1)+' → '+fmtIso(wiz.d2)+'. Занятость проверяется на весь период.</p></div>':""}
+      ${timePickerHtml({
+        title:"Время бронирования",
+        fromId:"wiz-t1", fromLabel:"Получение", fromValue:wiz.t1,
+        fromTarget:"wiz.t1",
+        toId:"wiz-t2", toLabel:"Возврат", toValue:wiz.t2,
+        toTarget:"wiz.t2"
+      })}
+      ${block?'<div class="kit-warn"><b>⚠️ '+block+'</b></div>':""}
+      ${softWarningsHtml(soft)}
+      <div class="sec-label">Опции</div>
+      <div class="check-row ${wiz.media?"on":""}" ${chkA(wiz.media)} style="border-radius:14px" onclick="wiz.media=!wiz.media;render()">
+        <span class="checkbox">✓</span>
+        <div class="grow">Ответственный за медиа<div class="sub">открывает в каталоге оборудование уровня «активист»</div></div>
       </div>`,
     mainbtn: mainBtn("Далее — выбор оборудования","wizToCatalog()","",!ready)
   };
@@ -1419,7 +1353,7 @@ function wizCatalog(){
     body: wizSteps()+`
       <h1 class="big">Каталог</h1>
       <p class="sub" style="margin-bottom:10px">${fmtIso(wiz.d1)} ${wiz.t1} → ${fmtIso(wiz.d2)} ${wiz.t2} · тап по названию — полное имя и фото</p>
-      <div class="search"><input type="text" maxlength="60" aria-label="Поиск оборудования" placeholder="Поиск оборудования" value="${escAttr(wiz.search)}" oninput="wiz.search=this.value;renderKeepFocus()"></div>
+      <div class="search"><input type="text" maxlength="60" placeholder="Поиск по всем позициям" value="${wiz.search}" oninput="wiz.search=this.value;renderKeepFocus()"></div>
       <div class="chips">${chips.map(c=>{
         const blocked = CATALOG.find(x=>x.cat===c && x.blocked);
         return '<button class="chip-btn '+(wiz.catFilter===c?"on":"")+(blocked?" locked":"")+'" onclick="wiz.catFilter=\''+c+'\';render()">'+(c==="Все"?"Все":icon(c,14)+c)+(blocked?" 🚫":"")+'</button>';
@@ -1464,7 +1398,7 @@ function openCart(){
   const warns = kitWarnings().map(w=>'<div class="kit-warn"><b>⚠️</b> '+w+'</div>').join("");
   $("overlay").innerHTML = `
     <div class="sheet-veil" onclick="closeSheet()"></div>
-    <div class="sheet"><div class="grab"></div><h3>${uic('box',20)} Корзина <span class="section-count">${cartCount()}</span></h3>
+    <div class="sheet"><div class="grab"></div><h3>🛒 Корзина · ${cartCount()} поз.</h3>
     ${rows||'<p class="sub">Пусто</p>'}${warns}
     <button class="mainbtn" style="margin-top:14px" onclick="$('overlay').innerHTML='';wiz.step=3;render()">К деталям заявки</button></div>`;
 }
@@ -1580,7 +1514,6 @@ function repeatReq(id){
 /* ================= ДЕТАЛИ ЗАЯВКИ (пользователь) ================= */
 SCREENS.reqDetail = ({id}) => {
   const r = requests.find(x=>x.id===id);
-  if(!r)return {body:emptyPanel('Заявка недоступна','Возможно, её больше нет в списке.','box')};
   const term = ["rejected","canceled"].includes(r.status);
   const idx = r.status==='approved'&&r.curator?FLOW.indexOf('curator'):FLOW.indexOf(r.status);
   const tl = term
@@ -1597,7 +1530,10 @@ SCREENS.reqDetail = ({id}) => {
       <div class="chat">
         ${r.chat.map(m=>chatMsg(m,false)).join("")||'<p class="sub">Можно написать команде до согласования заявки.</p>'}
       </div>
-      ${chatComposer('chat-inp','Сообщение команде',`sendChat(${r.id})`)}
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="chat-inp" maxlength="1000" placeholder="Сообщение команде…">
+        <button class="btn-sm primary" onclick="sendChat(${r.id})">➤</button>
+      </div>
     </div>`;
   return {
     body:`
@@ -1612,7 +1548,7 @@ SCREENS.reqDetail = ({id}) => {
         <div style="margin-top:10px">${r.items.map(i=>'<span class="chip">'+escHtml(i[0])+(i[1]>1?" × "+i[1]:"")+'</span>').join("")}</div>
       </div>
       <div class="sec-label">Статус</div>
-      ${bookingWarning(r)}
+      ${r.lateNote?`<div class="kit-warn">${escHtml(r.lateNote)} — команда может отказать.</div>`:''}
       ${adminRiskBanners(r)}
       ${timeChangeBanner('req',r)}
       <div class="card"><div class="tl">${tl}</div></div>
@@ -1622,7 +1558,7 @@ SCREENS.reqDetail = ({id}) => {
       </div><p class="sub" style="margin-top:8px;padding:0 4px">Редактирование доступно до выдачи. Изменённую заявку нужно согласовать заново.</p>`:""}
       ${r.me&&['new','curator','approved'].includes(r.status)?`<button class="btn-sm danger" style="margin-top:14px" onclick="cancelReq(${r.id})">Отменить с причиной</button><p class="sub">Отмена доступна до выдачи оборудования.</p>`:''}
       ${r.status==="issued"?(equipmentSundayError()?`<div class="kit-warn">${equipmentSundayError()}</div>`:mainBtn("🔁 Сдать оборудование","startReturn("+r.id+")")):""}
-      ${!bookingPaused()&&["closed","rejected","canceled"].includes(r.status)?mainBtn("🔁 Повторить заявку","repeatReq("+r.id+")","secondary"):""}`,
+      ${["closed","rejected","canceled"].includes(r.status)?mainBtn("🔁 Повторить заявку","repeatReq("+r.id+")","secondary"):""}`,
     after: ()=>markRead("req", id)
   };
 };
@@ -1658,11 +1594,11 @@ const PHOTO_MAX = 5;
 /* Галерея фото: миниатюры собранных снимков (с ✕) + плитка «добавить» (multiple — можно выбрать сразу несколько). */
 function photosGrid(kind){
   const arr = photoArr(kind);
-  const tiles = arr.map((p,i)=>`<div class="ph done" style="background-image:url(${p})">
-    <button type="button" class="photo-remove" aria-label="Удалить фото ${i+1}" onclick="rmPhoto('${kind}',${i})">×</button>
+  const tiles = arr.map((p,i)=>`<div class="ph done" style="position:relative;background:url(${p}) center/cover;border-style:solid">
+    <button onclick="rmPhoto('${kind}',${i})" style="position:absolute;top:4px;right:4px;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:50%;width:22px;height:22px;font-size:12px;line-height:1;cursor:pointer">✕</button>
   </div>`).join("");
-  const addTile = arr.length<PHOTO_MAX ? `<button type="button" class="ph photo-add" onclick="$('ph-add-${kind}').click()">${uic('photo',24)}<span>Добавить фото</span></button>
-    <input type="file" id="ph-add-${kind}" accept="image/*" multiple hidden onchange="addPhotos(this,'${kind}')">` : "";
+  const addTile = arr.length<PHOTO_MAX ? `<div class="ph" onclick="$('ph-add-${kind}').click()"><i>📷</i>добавить
+    <input type="file" id="ph-add-${kind}" accept="image/*" multiple style="display:none" onchange="addPhotos(this,'${kind}')"></div>` : "";
   return '<div class="photos">'+tiles+addTile+'</div>';
 }
 function shrinkPhoto(file){
@@ -1734,28 +1670,42 @@ function doReturn(id){
 
 /* ================= СТУДИЯ 626 ================= */
 SCREENS.studio = () => {
-  const mine=bookings626.filter(b=>b.me&&!isPastBooking(b))
-    .sort((a,b)=>a.when.localeCompare(b.when)||a.slot.localeCompare(b.slot));
-  const days=(SRV?[0,1,2,3,4,5,6].map(n=>isoPlus(n)):["2026-07-03","2026-07-04","2026-07-05","2026-07-08"]).map(d=>{
-    const busy=BUSY626[d]||[];
-    const closed=!isAdminNow()&&weekdayOf(d)===0;
-    const monday=!isAdminNow()&&weekdayOf(d)===1;
-    const details=closed?'Бронирование недоступно':(monday?'Доступно с 14:00'+(busy.length?' · ':''):'')+
-      (busy.length?'Занято '+busy.map(x=>x.from+'–'+x.to).join(', '):monday?'':'Весь день свободно');
-    return `<div class="studio-day"><b class="hud">${fmtIso(d)}</b><span>${escHtml(details)}</span></div>`;
-  }).join('');
+  const mine = bookings626.filter(b=>b.me);
   return {
     body:`
-      ${pageHeading('Студия 626','Съёмочный павильон с хромакеем, циклорамой и студийным светом.','studio')}
-      ${!isAdminNow()?'<div class="card studio-policy"><b>График бронирования</b><p class="sub">По воскресеньям студия закрыта. По понедельникам можно бронировать с 14:00.</p></div>':''}
-      <div class="studio-overview">
-        <section><h2 class="sec-label">Мои активные брони</h2>
-          ${mine.length?`<div class="booking-grid">${mine.map(b=>bookingListCard(b,true)).join('')}</div>`
-            :emptyPanel('Активных броней нет','Выберите день и время, чтобы отправить заявку.','studio')}
-        </section>
-        <section><h2 class="sec-label">Занятость студии</h2><div class="card studio-availability">${days}</div></section>
+      <div class="card" style="background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--violet) 12%,var(--card)))">
+        <h1 class="big">🏛 Аудитория 626</h1>
+        <p class="sub" style="margin-top:4px">Съёмочный павильон: хромакей, циклорама, студийный свет. Можно выбрать любое время с точностью до минуты. Согласуют старшие админы, ведёт куратор.</p>
+        ${!isAdminNow()?'<p class="sub">По воскресеньям бронирование недоступно, по понедельникам — с 14:00.</p>':''}
+      </div>
+    <div class="sec-label">Мои брони</div>
+      ${(()=>{
+        const act = mine.filter(b=>!["closed","rejected","canceled"].includes(b.status)).sort((a,b)=>a.when<b.when?-1:a.when>b.when?1:(a.slot<b.slot?-1:1));
+        if(!act.length) return '<div class="card sub">Броней нет</div>';
+        const days = [...new Set(act.map(b=>b.when))];
+        return days.map(d=>{
+          const list = act.filter(b=>b.when===d);
+          return `
+          <div class="hud" style="margin:10px 4px 6px"><b>${fmtIso(d)}</b>${list.length>1?" · броней: "+list.length:""}</div>
+          <div>${list.map(b=>`
+            <div class="list-item" onclick="navTo('studioDetail',{id:${b.id}})">
+              <div class="emoji-badge">${uic("studio",19)}</div>
+              <div class="grow"><div style="font-weight:600;font-size:14px">${escHtml(b.goal)}${unreadBadge(b)}</div>
+              <div class="hud" style="margin-top:4px">${b.slot}${b.needs.length?" · "+b.needs.join(", "):""}</div></div>
+              ${statusPill(b.status,ST626)}${nextStep(b,true)}
+            </div>`).join("")}</div>`;
+        }).join("");
+      })()}
+      <div class="sec-label">График занятости</div>
+      <div class="card">
+        ${(SRV?[0,1,2,3,4,5,6].map(n=>isoPlus(n)):["2026-07-03","2026-07-04","2026-07-05","2026-07-08"]).map(d=>{
+          const busy = BUSY626[d]||[];
+          const closed=!isAdminNow()&&weekdayOf(d)===0,monday=!isAdminNow()&&weekdayOf(d)===1;
+          const text=closed?'бронирование недоступно':(monday?'доступно с 14:00'+(busy.length?' · ':''):'')+(busy.length?'занято '+busy.map(x=>x.from+'–'+x.to).join(', '):monday?'':'весь день свободно');
+          return '<div class="row" style="padding:7px 0;border-bottom:1px solid var(--sep)"><b style="font:600 13px var(--mono);width:52px">'+fmtIso(d)+'</b><div class="grow sub">'+text+'</div><span class="dot" style="background:'+(closed||busy.length?"var(--warn)":"var(--ok)")+'"></span></div>';
+        }).join("")}
       </div>`,
-    mainbtn:bookingPaused()?"":mainBtn("Забронировать 626","start626()")
+    mainbtn: mainBtn("Забронировать 626","start626()")
   };
 };
 function start626(){
@@ -1794,33 +1744,29 @@ SCREENS.studioForm = () => {
   return {
     body:`
       <h1 class="big">Заявка на 626</h1>
-      <div class="booking-form-grid">
-        <section class="booking-form-dates" aria-labelledby="studio-dates-heading">
-          <h2 class="sec-label" id="studio-dates-heading">Дата брони</h2>
-          ${calHtml({month:wiz626.month, sel1:wiz626.day, sel2:null, pickFn:"s626Pick", navFn:"s626NavMonth", busyDots:false,disabledDay:iso=>!isAdminNow()&&weekdayOf(iso)===0})}
-        </section>
-        <div class="booking-form-side">
-          ${wiz626.day?`
-          <p class="sub booking-form-hint"><b>${fmtIso(wiz626.day)}</b> · ${busy.length?'Занято '+busy.map(x=>x.from+'–'+x.to).join(', '):'Свободно весь день'}</p>
-          ${timePickerHtml({
-            title:"Время брони",
-            fromId:"studio-from", fromLabel:"Начало", fromValue:wiz626.from,
-            fromTarget:"wiz626.from",
-            toId:"studio-to", toLabel:"Окончание", toValue:wiz626.to,
-            toTarget:"wiz626.to"
-          })}`:'<div class="booking-form-note"><h2>Время брони</h2><p class="sub">Выберите дату, чтобы увидеть занятые часы и указать своё время.</p></div>'}
-          <div id="booking-time-warnings" aria-live="polite">${timeWarningsHtml(timeError,warnings,busyConflict)}</div>
-          <label class="sec-label booking-form-label" for="studio-purpose">Цель съёмки / записи</label>
-          <input id="studio-purpose" data-controlled type="text" maxlength="100" placeholder="Например: запись подкаста" value="${escAttr(wiz626.goal)}" oninput="wiz626.goal=this.value;document.querySelector('.mainbtn').disabled=!(this.value.trim()&&wiz626.day&&wiz626.from&&wiz626.to&&!studioTimeError()&&!studioBusyConflict())">
-          <h2 class="sec-label">Что понадобится</h2>
-          <div>
-            ${["хромакей","циклорама","чёрная ткань","помощь Media Tech"].map(n=>
-              '<div class="check-row '+(wiz626.needs[n]?"on":"")+'" '+chkA(wiz626.needs[n])+' onclick="wiz626.needs[\''+n+'\']=!wiz626.needs[\''+n+'\'];render()"><span class="checkbox">✓</span><span class="grow" style="text-transform:capitalize">'+n+'</span></div>').join("")}
-            <div class="check-row ${wiz626.needs["другое"]?"on":""}" ${chkA(wiz626.needs["другое"])} onclick="wiz626.needs['другое']=!wiz626.needs['другое'];render()"><span class="checkbox">✓</span><span class="grow">Другое — попросить что-то своё</span></div>
-          </div>
-          ${wiz626.needs["другое"]?'<input type="text" maxlength="200" class="booking-form-other" aria-label="Что ещё понадобится" placeholder="Например: проектор или стулья" value="'+escAttr(wiz626.other)+'" oninput="wiz626.other=this.value">':""}
-        </div>
-      </div>`,
+      <div class="sec-label">Дата</div>
+      ${calHtml({month:wiz626.month, sel1:wiz626.day, sel2:null, pickFn:"s626Pick", navFn:"s626NavMonth", busyDots:false,disabledDay:iso=>!isAdminNow()&&weekdayOf(iso)===0})}
+      ${wiz626.day?`
+      <div class="sec-label">Время · ${fmtIso(wiz626.day)}${busy.length?" · занято: "+busy.map(x=>x.from+"–"+x.to).join(", "):" · весь день свободен"}</div>
+      ${timePickerHtml({
+        title:"Интервал бронирования",
+        fromId:"studio-from", fromLabel:"Начало", fromValue:wiz626.from,
+        fromTarget:"wiz626.from",
+        toId:"studio-to", toLabel:"Окончание", toValue:wiz626.to,
+        toTarget:"wiz626.to"
+      })}`:""}
+      ${timeError?'<div class="kit-warn"><b>⚠️ '+timeError+'</b></div>':""}
+      ${busyConflict?'<div class="kit-warn"><b>⚠️ Этот интервал уже занят.</b></div>':""}
+      ${softWarningsHtml(warnings)}
+      <div class="sec-label">Цель съёмки / записи</div>
+      <input type="text" maxlength="100" placeholder="Например: запись подкаста" value="${escAttr(wiz626.goal)}" oninput="wiz626.goal=this.value;document.querySelector('.mainbtn').disabled=!(this.value.trim()&&wiz626.day&&wiz626.from&&wiz626.to&&!studioTimeError()&&!studioBusyConflict())">
+      <div class="sec-label">Что понадобится</div>
+      <div>
+        ${["хромакей","циклорама","чёрная ткань","помощь Media Tech"].map(n=>
+          '<div class="check-row '+(wiz626.needs[n]?"on":"")+'" '+chkA(wiz626.needs[n])+' onclick="wiz626.needs[\''+n+'\']=!wiz626.needs[\''+n+'\'];render()"><span class="checkbox">✓</span><span class="grow" style="text-transform:capitalize">'+n+'</span></div>').join("")}
+        <div class="check-row ${wiz626.needs["другое"]?"on":""}" ${chkA(wiz626.needs["другое"])} onclick="wiz626.needs['другое']=!wiz626.needs['другое'];render()"><span class="checkbox">✓</span><span class="grow">Другое — попросить что-то своё</span></div>
+      </div>
+      ${wiz626.needs["другое"]?'<input type="text" maxlength="200" style="margin-top:8px" placeholder="Что нужно? Например: проектор, стулья…" value="'+escAttr(wiz626.other)+'" oninput="wiz626.other=this.value">':""}`,
     mainbtn: mainBtn("Отправить на согласование","submit626()","",!ready)
   };
 };
@@ -1845,7 +1791,6 @@ function submit626(){
 }
 SCREENS.studioDetail = ({id}) => {
   const b = bookings626.find(x=>x.id===id);
-  if(!b)return {body:emptyPanel('Бронь недоступна','Возможно, её больше нет в списке.','studio')};
   const term = ["rejected","canceled"].includes(b.status);
   const idx = FLOW626.indexOf(b.status);
   const tl = term
@@ -1860,7 +1805,10 @@ SCREENS.studioDetail = ({id}) => {
     <div class="sec-label">${iCur?"Переписка с заявителем":b.curator?"Переписка с куратором · "+escHtml(b.curator):'Переписка с администраторами'}</div>
     <div class="card">
       <div class="chat">${b.chat.map(m=>chatMsg(m,iCur)).join("")||'<p class="sub">'+(iCur?"Сообщений пока нет.":"Можно написать команде до согласования.")+'</p>'}</div>
-      ${chatComposer('chat626-inp',iCur?'Сообщение заявителю':'Сообщение команде',`send626Chat(${b.id},${iCur})`)}
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="chat626-inp" maxlength="1000" placeholder="${iCur?"Сообщение заявителю…":"Сообщение команде…"}">
+        <button class="btn-sm primary" onclick="send626Chat(${b.id},${iCur})">➤</button>
+      </div>
     </div>`;
   return {
     body:`
@@ -1871,8 +1819,8 @@ SCREENS.studioDetail = ({id}) => {
         </div>
         ${nextStep(b,true)}
         <div class="hud">${fmtIso(b.when)}.${b.when.slice(0,4)} · <b>${b.slot}</b></div>
-        ${bookingWarning(b)}
-        <div style="margin-top:10px">${b.needs.map(n=>'<span class="chip">'+escHtml(n)+'</span>').join("")||'<span class="sub">Без дополнительного оборудования</span>'}</div>
+        ${b.lateNote?'<div class="kit-warn" style="margin-top:10px"><b>⚠️ '+b.lateNote+'</b> — команда может отказать.</div>':""}
+        <div style="margin-top:10px">${b.needs.map(n=>'<span class="chip">'+n+'</span>').join("")||'<span class="sub">без допов</span>'}</div>
         ${b.curator?'<div class="hud" style="margin-top:10px">куратор: <b>'+escHtml(b.curator)+'</b></div>':""}
         ${approvalInfo(b)}
       </div>
@@ -1974,29 +1922,11 @@ SCREENS.adminHub = () => {
   const s626free = bookings626.filter(b=>b.status==="approved"&&!b.curator);
   return {
     body:`
-      ${pageHeading('Панель админа', 'Очередь оборудования и брони студии 626.', 'wrench')}
-      <div class="section-heading"><h2 class="sec-label">Заявки на оборудование</h2><button class="btn-sm" onclick="navTo('allRequests')">Все заявки</button></div>
-      <div class="seg" role="tablist">
-        <button class="${adminTab==="queue"?"on":""}" role="tab" aria-selected="${adminTab==="queue"}" onclick="adminTab='queue';render()">Без куратора</button>
-        <button class="${adminTab==="mine"?"on":""}" role="tab" aria-selected="${adminTab==="mine"}" onclick="adminTab='mine';render()">Мои</button>
-        <button class="${adminTab==="today"?"on":""}" role="tab" aria-selected="${adminTab==="today"}" onclick="adminTab='today';render()">Сегодня</button>
-        <button class="${adminTab==="history"?"on":""}" role="tab" aria-selected="${adminTab==="history"}" onclick="adminTab='history';render()">История</button>
+      <div class="row" style="margin-bottom:12px">
+        <div class="avatar" style="border-radius:14px;background:var(--bg2);color:var(--link)">${uic("wrench",22)}</div>
+        <div class="grow"><b style="font-size:16px">Панель админа</b>
+        <div class="hud">без куратора: <b>${noCur.length}</b> · мои: <b>${mine.length}</b></div></div>
       </div>
-      ${requestFilterHtml('admin',requests)}
-      <div class="booking-grid">${list.map(r=>bookingListCard(r,false,true)).join('')||
-        emptyPanel('В этой очереди пусто','Проверьте выбранную вкладку или сбросьте фильтры.')}</div>
-      ${adminTab==="history" && hist626.length?`<div class="sec-label">626 · обработанные</div>
-        <div class="booking-grid">${hist626.map(b=>bookingListCard(b,true,true)).join('')}</div>`:''}
-
-      <div class="sec-label">626 · согласовано, нужен куратор</div>
-      <div class="booking-grid">${s626free.map(b=>studioSummaryCard(b,`<button class="btn-sm primary" onclick="take626(${b.id})">Стать куратором</button>`)).join('')||'<div class="card sub">Свободных броней 626 нет</div>'}</div>
-      ${(()=>{
-        const mine626 = bookings626.filter(b=>myCur(b) && !["closed","rejected","canceled"].includes(b.status));
-        return mine626.length?`<div class="sec-label">626 · мои кураторства</div>
-          <div class="booking-grid">${mine626.map(b=>bookingListCard(b,true,true)).join('')}</div>`:'';
-      })()}
-      ${s626new.length?'<p class="sub" style="padding:0 4px">Ещё '+s626new.length+' бронь(и) 626 ждут согласования старшими.</p>':""}
-      <h2 class="sec-label">Рабочие разделы</h2>
       <div class="admin-tools">
         <div class="list-item" onclick="navTo('allRequests')"><div class="emoji-badge">${uic('book',19)}</div><div class="grow">Все заявки<div class="sub">фильтры и сортировка</div></div><span class="chev">›</span></div>
         ${appealsEntry(true)}${settingsEntry()}
@@ -2005,6 +1935,43 @@ SCREENS.adminHub = () => {
         <div class="list-item" onclick="navTo('equipmentUnits')"><div class="emoji-badge">${uic("doc",19)}</div><div class="grow">Паспорта экземпляров<div class="sub">состояние и история</div></div><span class="chev">›</span></div>
         ${inventory&&inventory.active&&inventory.isParticipant?'<div class="list-item inventory-tool" onclick="navTo(\'inventoryHub\')"><div class="emoji-badge">'+uic("doc",19)+'</div><div class="grow">Инвентаризация<div class="sub">продолжить проверку категорий</div></div><span class="chev">›</span></div>':""}
       </div>
+      <div class="seg" role="tablist">
+        <button class="${adminTab==="queue"?"on":""}" role="tab" aria-selected="${adminTab==="queue"}" onclick="adminTab='queue';render()">Без куратора</button>
+        <button class="${adminTab==="mine"?"on":""}" role="tab" aria-selected="${adminTab==="mine"}" onclick="adminTab='mine';render()">Мои</button>
+        <button class="${adminTab==="today"?"on":""}" role="tab" aria-selected="${adminTab==="today"}" onclick="adminTab='today';render()">Сегодня</button>
+        <button class="${adminTab==="history"?"on":""}" role="tab" aria-selected="${adminTab==="history"}" onclick="adminTab='history';render()">История</button>
+      </div>
+      ${requestFilterHtml('admin',requests)}
+      <div class="booking-grid">${list.map(r=>`
+        <div class="list-item" onclick="navTo('adminReq',{id:${r.id}})">
+          <div class="emoji-badge">${uic("box",19)}</div>
+          <div class="grow">
+            <div style="font-weight:600;font-size:14px">${escHtml(r.event)}${unreadBadge(r)}</div>
+            <div class="hud">ID <b>${r.id}</b> · ${r.author.split(" ")[0]} · ${escHtml(r.dep)} · ${r.from}</div>
+            ${statusPill(r.status)}${nextStep(r)}
+          </div>
+        </div>`).join("")||'<div class="card sub">В этой очереди пусто ✨</div>'}</div>
+      ${adminTab==="history" && hist626.length ? '<div class="sec-label">626 · обработанные</div>'+hist626.map(b=>`
+        <div class="list-item" onclick="navTo('studioDetail',{id:${b.id}})">
+          <div class="emoji-badge">${uic("studio",19)}</div>
+          <div class="grow"><div style="font-weight:600;font-size:14px">${escHtml(b.goal)}${unreadBadge(b)}</div>
+          <div class="hud">${b.author.split(" ")[0]} · ${fmtIso(b.when)} · ${b.slot}</div></div>
+          ${statusPill(b.status,ST626)}${nextStep(b,true)}
+        </div>`).join("") : ""}
+
+      <div class="sec-label">626 · согласовано, нужен куратор</div>
+      <div class="booking-grid">${s626free.map(b=>studioSummaryCard(b,`<button class="btn-sm primary" onclick="take626(${b.id})">Стать куратором</button>`)).join('')||'<div class="card sub">Свободных броней 626 нет</div>'}</div>
+      ${(()=>{
+        const mine626 = bookings626.filter(b=>myCur(b) && !["closed","rejected","canceled"].includes(b.status));
+        return mine626.length ? '<div class="sec-label">626 · мои кураторства</div>'+mine626.map(b=>`
+        <div class="list-item" onclick="navTo('studioDetail',{id:${b.id}})">
+          <div class="emoji-badge">${uic("studio",19)}</div>
+          <div class="grow"><div style="font-weight:600;font-size:14px">${escHtml(b.goal)}${unreadBadge(b)}</div>
+          <div class="hud" style="margin-top:4px">${b.author.split(" ")[0]} · ${fmtIso(b.when)} · ${b.slot}</div></div>
+          ${statusPill(b.status,ST626)}${nextStep(b,true)}
+        </div>`).join("") : "";
+      })()}
+      ${s626new.length?'<p class="sub" style="padding:0 4px">Ещё '+s626new.length+' бронь(и) 626 ждут согласования старшими.</p>':""}
       <div style="margin-top:14px"><button class="mainbtn secondary" style="pointer-events:auto" onclick="setRole('user')">‹ Режим пользователя</button></div>`,
   };
 };
@@ -2081,14 +2048,13 @@ function take626(id){
 }
 SCREENS.adminReq = ({id}) => {
   const r = requests.find(x=>x.id===id);
-  if(!r)return {body:emptyPanel('Заявка недоступна','Возможно, её больше нет в списке.','box')};
   let actions = "";
   if(r.status==='new'){
     actions=mainBtn('Согласовать заявку',"adminAct("+id+",'approved')",'',!!r.timeChange);
   } else if(!r.curator && ['approved','issued','ret'].includes(r.status)){
     actions = mainBtn("Стать куратором","adminAct("+id+",'curator')",'',!!r.timeChange);
   } else if(r.status==="curator" && (myCur(r)||isSeniorNow())){
-    actions = '<div class="mainbtn-wrap"><div style="pointer-events:auto"><div class="row" style="gap:8px"><button class="mainbtn" onclick="adminAct('+id+',\'approved\')">Согласовать</button><button class="mainbtn destructive" style="flex:0 0 38%" onclick="rejReqModal('+id+')">Отклонить</button></div><button class="mainbtn secondary" style="margin-top:8px" onclick="adminAct('+id+',\'uncurator\')">Снять с себя кураторство</button></div></div>';
+    actions = '<div class="mainbtn-wrap"><div style="pointer-events:auto"><div class="row" style="gap:8px"><button class="mainbtn" style="background:var(--ok);color:#fff" onclick="adminAct('+id+',\'approved\')">🟡 Согласовано</button><button class="mainbtn destructive" style="flex:0 0 38%" onclick="rejReqModal('+id+')">Отклонить</button></div><button class="mainbtn secondary" style="margin-top:8px" onclick="adminAct('+id+',\'uncurator\')">Снять с себя кураторство</button></div></div>';
   } else if(r.status==="curator"){
     actions = '<div class="mainbtn-wrap"><div class="card" style="pointer-events:auto;text-align:center"><span class="sub">Куратор: '+escHtml(r.curator)+'</span></div></div>';
   } else if(r.status==="approved" && (myCur(r)||isSeniorNow())){
@@ -2113,10 +2079,14 @@ SCREENS.adminReq = ({id}) => {
     <div class="sec-label">Переписка с заявителем</div>
     <div class="card">
       <div class="chat">${r.chat.map(m=>chatMsg(m,true)).join("")||'<p class="sub">Сообщений пока нет. Когда пользователь напишет — вам придёт уведомление от бота.</p>'}</div>
-      ${isAdminNow()?chatComposer('achat-inp','Сообщение заявителю',`sendAdminChat(${r.id})`):''}
+      ${isAdminNow()?`<div class="row" style="margin-top:10px">
+        <input type="text" id="achat-inp" maxlength="1000" placeholder="Сообщение заявителю…">
+        <button class="btn-sm primary" onclick="sendAdminChat(${r.id})">➤</button>
+      </div>`:""}
     </div>`;
   return {
     body:`
+      ${["new","curator","approved"].includes(r.status)&&(isSeniorNow()||myCur(r)||!r.curator||r.status==='new'||!!adminRiskBanners(r))?`<button class="btn-sm danger" style="margin-bottom:12px" onclick="rejReqModal(${id})">Отменить с причиной</button>`:""}
       <div class="card">
         <div class="row" style="margin-bottom:8px">
           <div class="grow"><div class="hud">ID <b>${r.id}</b> · создана ${r.history[0][1]}</div>
@@ -2133,7 +2103,7 @@ SCREENS.adminReq = ({id}) => {
         ${r.curator?'<div class="hud" style="margin-top:10px">куратор: <b>'+escHtml(r.curator)+'</b></div>':""}
         ${approvalInfo(r)}
       </div>
-      ${bookingWarning(r)}
+      ${r.lateNote?'<div class="kit-warn"><b>⚠️ '+r.lateNote+'</b> — команда может отказать в выдаче/приёме.</div>':""}
       ${adminRiskBanners(r)}
       <div class="sec-label">История</div>
       <div class="card"><div class="tl">${r.history.map((h,i)=>`
@@ -2142,7 +2112,6 @@ SCREENS.adminReq = ({id}) => {
       ${chat}
       ${timeChangeBanner('req',r)}
       ${bookingAdminControls('req',r)}
-      ${["new","curator","approved"].includes(r.status)&&(isSeniorNow()||myCur(r)||!r.curator||r.status==='new'||!!adminRiskBanners(r))?`<div class="booking-admin-actions"><button class="btn-sm danger" onclick="rejReqModal(${id})">Отменить с причиной</button></div>`:""}
       <p class="sub" style="padding:0 4px">Каждое действие отправляет пользователю уведомление и обновляет карточку в админ-канале.</p>`,
     mainbtn: actions,
     after: ()=>markRead("req", id)
@@ -2336,17 +2305,12 @@ function openInventory(){
   invParticipants=new Set(); invResult=null; navTo("inventoryStart");
 }
 function invToggleParticipant(id){ if(invParticipants.has(id))invParticipants.delete(id);else invParticipants.add(id);render(); }
-function inventoryHero(title,tag,detail="",live=false){
-  return `<header class="inventory-hero"><div class="inventory-hero-top"><span class="inventory-icon">${uic("doc",24)}</span>${live?'<span class="live-pill">Идёт проверка</span>':""}</div>
-    <div class="hud">${escHtml(tag)}</div><h1 class="big">${title}</h1>${detail?`<p class="sub">${escHtml(detail)}</p>`:""}</header>`;
-}
 SCREENS.inventoryStart=()=>{
   const people=(usersDb||[]).filter(u=>u.ok!==false&&u.verified!=="blocked");
-  return {body:`${inventoryHero("Новая инвентаризация","Оборудование")}
+  return {body:`<div class="inventory-hero"><span>${uic("doc",30)}</span><div><div class="hud">Полная проверка фонда</div><h1 class="big">Новая инвентаризация</h1></div></div>
     <div class="inventory-alert"><b>Бронирование будет приостановлено</b><span>Пока событие активно, оборудование нельзя бронировать, менять в заявках и выдавать.</span></div>
-    <div class="section-heading"><h2 class="sec-label">Участники</h2><span class="hud">Выбрано ${invParticipants.size}</span></div>
-    <p class="sub">Выберите команду. Вы войдёте в неё автоматически.</p>
-    <div class="participant-list">${people.map((u,i)=>{const id=u.id||i+1,on=invParticipants.has(id);return `<div class="check-row ${on?"on":""}" ${chkA(on)} onclick="invToggleParticipant(${id})"><span class="checkbox" aria-hidden="true">✓</span><div class="grow"><b>${escHtml(u.name||u.tg||"Пользователь")}</b><div class="sub">${escHtml([u.tg,u.role].filter(Boolean).join(" · "))}</div></div></div>`}).join("")||'<div class="card sub">Нет доступных участников</div>'}</div>`,
+    <div class="sec-label">Участники</div><p class="sub">Выберите администраторов и пользователей. Вы как создатель добавитесь автоматически.</p>
+    <div class="participant-list">${people.map((u,i)=>{const id=u.id||i+1,on=invParticipants.has(id);return `<div class="check-row ${on?"on":""}" ${chkA(on)} onclick="invToggleParticipant(${id})"><span class="checkbox">✓</span><div class="grow"><b>${escHtml(u.name)}</b><div class="hud">${u.tg||""} · ${u.role||"пользователь"}</div></div></div>`}).join("")||'<div class="card sub">Нет доступных участников</div>'}</div>`,
     mainbtn:mainBtn("Запустить инвентаризацию","confirmInventoryStart()")};
 };
 function confirmInventoryStart(){confirmModal("Запустить инвентаризацию?","В течение инвентаризации оборудование нельзя бронировать и выдавать.",startInventoryEvent);}
@@ -2354,28 +2318,16 @@ function startInventoryEvent(){
   if(!SRV){toast("Для инвентаризации нужен серверный режим");return;}
   srvDo("inventory/start",{participants:Array.from(invParticipants)},()=>{resetTo("inventoryHub");toast("Инвентаризация запущена")});
 }
-function invProgress(s){
-  const p=s.total?Math.round(s.checked*100/s.total):0;
-  return `<div class="inv-progress-group"><div class="inv-progress-label"><span>Проверено ${s.checked} из ${s.total}</span><b>${p}%</b></div>
-    <div class="inv-progress" role="progressbar" aria-label="Ход проверки" aria-valuenow="${p}"><i style="width:${p}%"></i></div></div>`;
-}
+function invProgress(s){const p=s.total?Math.round(s.checked*100/s.total):0;return `<div class="inv-progress"><i style="width:${p}%"></i></div><div class="hud">${s.checked} из ${s.total} · ${p}%</div>`;}
 SCREENS.inventoryHub=()=>{
   if(!inventory||!inventory.active)return {body:'<div class="card sub">Активной инвентаризации нет</div>'};
   const s=inventory.summary,cats=inventory.categories||[];
-  return {body:`${inventoryHero("Инвентаризация",`№ ${inventory.id} · ${inventory.createdAt}`,`Запустил: ${inventory.createdBy}`,true)}
-    <div class="card inv-summary">${invProgress(s)}<div class="inv-kpi"><b>${s.ready}</b><span>Готово к выдаче</span></div><div class="inv-kpi"><b>${s.missing}</b><span>Не найдено</span></div><div class="inv-kpi"><b>${s.broken}</b><span>Сломано</span></div></div>
-    <h2 class="sec-label">Категории</h2><div class="inventory-cats">${cats.map(c=>{
-      const done=c.status==="done",busy=c.status==="working"&&!c.mine,can=c.status==="free"||c.mine;
-      const status=done?"Завершена":busy?"Проверяет "+c.lockedBy:c.mine?"Вы проверяете":"Свободна";
-      return `<button class="inventory-cat ${done?"done":busy?"busy":c.mine?"mine":""}" ${can?'onclick="claimInventoryCategory(\''+escJs(c.name)+'\')"':'disabled'}>
-        <span class="grow"><b>${escHtml(c.name)}</b><span class="sub">${escHtml(status)}</span></span><span class="hud inv-count">${c.checked}/${c.total}</span>${can?'<span class="chev" aria-hidden="true">›</span>':""}</button>`;
-    }).join("")||'<p class="card sub">Категорий пока нет.</p>'}</div>
-    <h2 class="sec-label">Команда</h2><div class="chip-wrap">${inventory.participants.map(p=>'<span class="chip">'+escHtml(p.name)+'</span>').join("")}</div>
-    ${inventory.canManage||inventory.canEmergency?`<section class="inv-tools"><h2 class="sec-label">Управление</h2><div class="btnrow">
-      ${inventory.canManage?`<button class="btn-sm" onclick="addStorageModal()">${uic("plus",16)} Добавить место хранения</button>`:""}
-      ${inventory.canEmergency?'<button class="btn-sm danger" onclick="finishInventory(true)">Экстренно завершить</button>':""}
-    </div></section>`:""}`,
-    mainbtn:inventory.canFinish?mainBtn("Завершить инвентаризацию","finishInventory(false)"):""};
+  return {body:`<div class="inventory-hero"><span>${uic("doc",30)}</span><div class="grow"><div class="hud">Событие №${inventory.id} · ${inventory.createdAt}</div><h1 class="big">Инвентаризация</h1><div class="sub">Создал: ${inventory.createdBy}</div></div><span class="live-pill">идёт</span></div>
+    <div class="card inv-summary"><div class="inv-kpi"><b>${s.checked}</b><span>проверено</span></div><div class="inv-kpi"><b>${s.ready}</b><span>готово</span></div><div class="inv-kpi"><b>${s.missing}</b><span>не найдено</span></div><div class="inv-kpi"><b>${s.broken}</b><span>сломано</span></div>${invProgress(s)}</div>
+    <div class="sec-label">Команда</div><div class="chip-wrap">${inventory.participants.map(p=>'<span class="chip">'+p.name+'</span>').join("")}</div>
+    <div class="sec-label">Категории</div><div class="inventory-cats">${cats.map(c=>{const done=c.status==="done",busy=c.status==="working"&&!c.mine,can=c.status==="free"||c.mine;return `<button class="inventory-cat ${done?"done":busy?"busy":""}" ${can?'onclick="claimInventoryCategory(\''+escJs(c.name)+'\')"':'disabled'}><div class="grow"><b>${c.name}</b><div class="hud">${done?"Завершена":busy?"Проверяет "+c.lockedBy:c.mine?"Продолжить свою категорию":"Свободна"} · ${c.checked}/${c.total}</div></div><span>${done?"✓":busy?"●":"›"}</span></button>`}).join("")}</div>
+    ${inventory.canManage?'<button class="btn-sm" style="width:100%;margin-top:12px" onclick="addStorageModal()">＋ Добавить место хранения</button>':""}`,
+    mainbtn:(inventory.canFinish||inventory.canEmergency)?'<div class="mainbtn-wrap"><div style="pointer-events:auto">'+(inventory.canFinish?'<button class="mainbtn" onclick="finishInventory(false)">Завершить инвентаризацию</button>':"")+'<button class="mainbtn destructive" style="margin-top:8px" onclick="finishInventory(true)">Экстренно завершить</button></div></div>':""};
 };
 function claimInventoryCategory(category){
   if(!SRV)return; if(_busy)return;_busy=true;
@@ -2383,35 +2335,24 @@ function claimInventoryCategory(category){
 }
 SCREENS.inventoryItems=()=>{
   const checked=invItems.filter(x=>x.checked).length;
-  return {body:`<header class="card inventory-category"><div class="hud">Категория закреплена за вами</div><h1 class="big">${escHtml(invCategory)}</h1>${invProgress({checked,total:invItems.length})}</header>
-    <h2 class="sec-label">Экземпляры</h2><div class="inventory-items">${invItems.map((item,i)=>`<div class="list-item inventory-item" onclick="openInventoryItem(${item.id})">
-      <div class="inv-number">${i+1}</div><div class="grow"><b>${escHtml(item.name)}</b><div class="hud">${escHtml(item.inventoryNum||"Без инвентарного номера")}</div>
-      <span class="unit-state ${item.checked?"ready":"repair"}">${item.checked?"Проверено":"Ждёт проверки"}</span>${item.checkedBy?`<p class="sub">${escHtml(item.checkedBy)}</p>`:""}</div><span class="chev" aria-hidden="true">›</span></div>`).join("")||'<p class="card sub">В этой категории нет экземпляров.</p>'}</div>`};
+  return {body:`<div class="row"><div class="grow"><div class="hud">Закреплена за вами</div><h1 class="big">${invCategory}</h1></div><span class="unit-state ready">${checked}/${invItems.length}</span></div>${invProgress({checked,total:invItems.length})}
+    <div class="sec-label">Экземпляры</div>${invItems.map((item,i)=>`<div class="list-item" onclick="openInventoryItem(${item.id})"><div class="inv-number">${i+1}</div><div class="grow"><b>${item.name}</b><div class="hud">${item.inventoryNum||"без инвентарного номера"}${item.checked?" · проверил "+item.checkedBy:""}</div></div><span class="unit-state ${item.checked?"ready":"repair"}">${item.checked?"Проверено":"Ждёт"}</span><span class="chev">›</span></div>`).join("")}`};
 };
 function openInventoryItem(id){invItemId=id;navTo("inventoryItemForm");}
 SCREENS.inventoryItemForm=()=>{
-  const item=invItems.find(x=>x.id===invItemId);if(!item)return {body:'<h1 class="big">Экземпляр недоступен</h1><p class="card sub">Вернитесь к списку и выберите другой экземпляр.</p>'};
+  const item=invItems.find(x=>x.id===invItemId);if(!item)return {body:'<div class="card sub">Экземпляр не найден</div>'};
   const details=Object.entries(item.currentData||{}).filter(([k])=>!["short","num"].includes(k)).slice(0,8);
-  return {body:`<header class="card inv-item-header"><div class="hud">${escHtml(item.category)}</div><h1 class="big">${escHtml(item.name)}</h1>
-    <div class="inv-id">${escHtml(item.inventoryNum||"Инвентарный номер не указан")}</div>
-    ${details.length?`<dl class="source-grid">${details.map(([k,v])=>`<div><dt>${escHtml(k)}</dt><dd>${escHtml(v||"—")}</dd></div>`).join("")}</dl>`:""}</header>
-    <section class="card inv-form"><h2 class="sec-label">Результат проверки</h2>
-      <div class="inv-form-grid">
-        <label>Наличие<select id="inv-found"><option value="">Выберите</option><option value="1" ${item.found===true?"selected":""}>Найдено</option><option value="0" ${item.found===false?"selected":""}>Не найдено</option></select></label>
-        <label>Состояние<select id="inv-state" onchange="renderInvIssued(this.value)"><option value="">Выберите</option>${Object.entries(INV_STATE).map(([v,l])=>'<option value="'+v+'" '+(item.state===v?"selected":"")+'>'+l+'</option>').join("")}</select></label>
-        <label>Источник имущества<select id="inv-source"><option value="">Выберите</option>${Object.entries(INV_SOURCE).map(([v,l])=>'<option value="'+v+'" '+(item.source===v?"selected":"")+'>'+l+'</option>').join("")}</select></label>
-        <label>Доступно в рентале<select id="inv-rental"><option value="1" ${item.rental!==false?"selected":""}>Да</option><option value="0" ${item.rental===false?"selected":""}>Нет</option></select></label>
-      </div>
-      <label>Место хранения<select id="inv-storage"><option value="">Выберите место</option>${(inventory?.locations||[]).map(x=>'<option value="'+escAttr(x)+'" '+(item.storageLocation===x?"selected":"")+'>'+escHtml(x)+'</option>').join("")}</select></label>
-      <div id="inv-issued" class="inv-form-grid" ${item.state==="issued"?"":"hidden"}>
-        <label>Кому выдано<input id="inv-issued-to" maxlength="120" value="${escAttr(item.issuedTo)}" placeholder="Необязательно"></label>
-        <label>До какого срока<input id="inv-issued-until" maxlength="40" value="${escAttr(item.issuedUntil)}" placeholder="Необязательно"></label>
-      </div>
-      <label>Комментарий<textarea id="inv-comment" rows="3" maxlength="1000" placeholder="Неисправность, некомплект, другое место…">${escHtml(item.comment)}</textarea></label>
-    </section>`,
-    mainbtn:mainBtn(item.checked?"Сохранить изменения":"Сохранить результат","saveInventoryItem()")};
+  return {body:`<div class="card"><div class="hud">${item.category}</div><h1 class="big">${item.name}</h1><div class="inv-id">${item.inventoryNum||"Инвентарный номер не указан"}</div><div class="source-grid">${details.map(([k,v])=>'<div><span>'+k+'</span><b>'+String(v||"—")+'</b></div>').join("")}</div></div>
+    <div class="sec-label">Наличие</div><select id="inv-found"><option value="">Выберите</option><option value="1" ${item.found===true?"selected":""}>Найдено</option><option value="0" ${item.found===false?"selected":""}>Не найдено</option></select>
+    <div class="sec-label">Состояние</div><select id="inv-state" onchange="renderInvIssued(this.value)"><option value="">Выберите</option>${Object.entries(INV_STATE).map(([v,l])=>'<option value="'+v+'" '+(item.state===v?"selected":"")+'>'+l+'</option>').join("")}</select>
+    <div class="sec-label">Источник имущества</div><select id="inv-source"><option value="">Выберите</option>${Object.entries(INV_SOURCE).map(([v,l])=>'<option value="'+v+'" '+(item.source===v?"selected":"")+'>'+l+'</option>').join("")}</select>
+    <div class="sec-label">Участие в рентале</div><select id="inv-rental"><option value="1" ${item.rental!==false?"selected":""}>Да</option><option value="0" ${item.rental===false?"selected":""}>Нет</option></select>
+    <div class="sec-label">Место хранения</div><select id="inv-storage"><option value="">Выберите место</option>${(inventory.locations||[]).map(x=>'<option value="'+escAttr(x)+'" '+(item.storageLocation===x?"selected":"")+'>'+x+'</option>').join("")}</select>
+    <div id="inv-issued" style="display:${item.state==="issued"?"block":"none"}"><div class="sec-label">Кому выдано</div><input id="inv-issued-to" maxlength="120" value="${escAttr(item.issuedTo)}" placeholder="Необязательно"><div class="sec-label">До какого срока</div><input id="inv-issued-until" maxlength="40" value="${escAttr(item.issuedUntil)}" placeholder="Необязательно"></div>
+    <div class="sec-label">Комментарий</div><textarea id="inv-comment" rows="3" maxlength="1000" placeholder="Неисправность, некомплект, другое место…">${escHtml(item.comment)}</textarea>`,
+    mainbtn:mainBtn(item.checked?"Сохранить изменения":"Проверено — дальше","saveInventoryItem()")};
 };
-function renderInvIssued(value){$("inv-issued").hidden=value!=="issued";}
+function renderInvIssued(value){const el=$("inv-issued");if(el)el.style.display=value==="issued"?"block":"none";}
 function saveInventoryItem(){
   const found=$("inv-found").value,state=$("inv-state").value,source=$("inv-source").value,storage=$("inv-storage").value;
   if(found===""||!state||!source||!storage){toast("Заполните наличие, состояние, источник и место");return;}
@@ -2420,10 +2361,7 @@ function saveInventoryItem(){
   if(_busy)return;_busy=true;api("inventory/item",body).then(d=>{d=cleanIncoming(d);_busy=false;invItems=d.items||[];inventory=d.inventory||inventory;if(d.categoryDone){goBack();goBack();render();toast("Категория завершена")}else{goBack();render();toast("Результат сохранён")}}).catch(e=>{_busy=false;toast("⚠️ "+e.message)});
 }
 function addStorageModal(){
-  $("overlay").innerHTML=`<div class="modal-veil" onclick="if(event.target===this)this.remove()"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="storage-title">
-    <h3 id="storage-title">Новое место хранения</h3><label class="sec-label" for="storage-new">Название</label>
-    <input id="storage-new" maxlength="120" placeholder="Например: шкаф 2 · верхняя полка">
-    <div class="acts"><button class="btn-sm" onclick="$('overlay').innerHTML=''">Отмена</button><button class="btn-sm primary" onclick="addStorage()">Добавить</button></div></div></div>`;
+  $("overlay").innerHTML=`<div class="modal-veil" onclick="if(event.target===this)this.remove()"><div class="modal"><h3>Новое место хранения</h3><input id="storage-new" maxlength="120" placeholder="Например: шкаф 2 · верхняя полка"><div class="acts"><button class="btn-sm" onclick="$('overlay').innerHTML=''">Отмена</button><button class="btn-sm primary" onclick="addStorage()">Добавить</button></div></div></div>`;
 }
 function addStorage(){const name=$("storage-new").value.trim();if(!name){toast("Введите название");return;}srvDo("inventory/storage/add",{name},()=>{$("overlay").innerHTML="";toast("Место добавлено")});}
 function finishInventory(emergency){
@@ -2432,32 +2370,27 @@ function finishInventory(emergency){
     if(_busy)return;_busy=true;api("inventory/finish",{emergency}).then(d=>{_busy=false;invResult=d.inventoryResult;const exportError=d.inventoryExportError;applyBoot(d);resetTo("inventoryComplete");if(exportError)toast("⚠️ "+exportError,5000)}).catch(e=>{_busy=false;toast("⚠️ "+e.message)});
   });
 }
-SCREENS.inventoryComplete=()=>{
-  const s=invResult||{checked:0,ready:0,missing:0,broken:0,noRental:0};
-  const metrics=[["Проверено",s.checked],["Готово к выдаче",s.ready],["Не найдено",s.missing],["Сломано",s.broken],["Вне рентала",s.noRental]];
-  return {body:`<header class="inventory-complete"><div class="complete-mark" aria-hidden="true">${uic("done",42)}</div>
-    <h1 class="big">Инвентаризация завершена</h1><p class="sub">Результаты проверки сохранены.</p></header>
-    <dl class="card inv-result">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`,
-    mainbtn:mainBtn("Готово","resetTo('seniorHub')")};
-};
+SCREENS.inventoryComplete=()=>{const s=invResult||{checked:0,ready:0,missing:0,broken:0,noRental:0};return {body:`<div class="inventory-complete"><div class="complete-mark">✓</div><h1 class="big">Инвентаризация завершена</h1><p class="sub">Итоги сохранены. Старшие администраторы получили сводку.</p></div><div class="card inv-result"><div><span>Обработано</span><b>${s.checked}</b></div><div><span>Готово к выдаче</span><b>${s.ready}</b></div><div><span>Не найдено</span><b>${s.missing}</b></div><div><span>Сломано</span><b>${s.broken}</b></div><div><span>Без рентала</span><b>${s.noRental}</b></div></div>`,mainbtn:mainBtn("Готово","resetTo('seniorHub')")};};
 /* ================= СТАРШИЙ АДМИН ================= */
 SCREENS.seniorHub = () => {
   const s626new = bookings626.filter(b=>b.status==="new");
   return {
     body:`
-      ${pageHeading('Панель старшего', 'Согласование броней 626 и управление командой.', 'star')}
-      <div class="section-heading"><h2 class="sec-label grow">626 · ждут согласования</h2><span class="section-count">${s626new.length}</span></div>
+      <div class="row" style="margin-bottom:12px">
+        <div class="avatar" style="border-radius:14px;background:var(--bg2);color:var(--link)">${uic("star",22)}</div>
+        <div class="grow"><b style="font-size:16px">Старший админ</b>
+        <div class="hud">верификация: <b>${verifQueue.length}</b> · 626 на согласовании: <b>${s626new.length}</b></div></div>
+      </div>
+
+      <div class="sec-label">⏳ 626 · ждут согласования</div>
+      <div class="list-item" onclick="navTo('allRequests')"><div class="emoji-badge">${uic('book',19)}</div><div class="grow">Все заявки<div class="sub">оборудование и 626 · активные и завершённые</div></div><span class="chev">›</span></div>
+      <div class="list-item" onclick="navTo('equipmentState')"><div class="emoji-badge">${uic('box',19)}</div><div class="grow">Что сейчас с оборудованием<div class="sub">выдано · очередь на выдачу</div></div><span class="chev">›</span></div>
       <div class="booking-grid">${s626new.map(b=>studioSummaryCard(b,`
           <div class="btnrow">
             <button class="btn-sm ok grow" onclick="dec626(${b.id},'approved')">Согласовать</button>
             <button class="btn-sm danger grow" onclick="rej626Modal(${b.id})">Отклонить</button>
           </div>`)).join('')||'<div class="card sub">Новых заявок на 626 нет</div>'}</div>
 
-      <h2 class="sec-label">Заявки и оборудование</h2>
-      <div class="service-grid">
-        <div class="list-item" onclick="navTo('allRequests')"><div class="emoji-badge">${uic('book',19)}</div><div class="grow">Все заявки<div class="sub">оборудование и 626 · активные и завершённые</div></div><span class="chev">›</span></div>
-        <div class="list-item" onclick="navTo('equipmentState')"><div class="emoji-badge">${uic('box',19)}</div><div class="grow">Что сейчас с оборудованием<div class="sub">выдано · очередь на выдачу</div></div><span class="chev">›</span></div>
-      </div>
       <div class="sec-label">Люди</div>
       <div class="service-grid">
         <div class="list-item" onclick="navTo('adminUsers')"><div class="emoji-badge">${uic("users",19)}</div><div class="grow">Пользователи и верификация</div>${verifQueue.length?'<span class="badge-cnt">'+verifQueue.length+'</span>':""}<span class="chev">›</span></div>
@@ -2512,7 +2445,7 @@ function openBroadcast(){
     <div class="sheet-veil" onclick="closeSheet()"></div>
     <div class="sheet"><div class="grab"></div><h3>${uic("mega",18)} Массовая рассылка</h3>
       <p class="sub" style="margin-bottom:10px">Уйдёт всем верифицированным пользователям от имени бота.</p>
-      <textarea rows="4" id="bc-text" placeholder="Текст рассылки…" oninput="bcText=this.value">${escHtml(bcText)}</textarea>
+      <textarea rows="4" id="bc-text" placeholder="Текст рассылки…" oninput="bcText=this.value">${bcText}</textarea>
       <div class="sec-label">Фото (необязательно)</div>${photosGrid("bc")}
       <button class="mainbtn" style="margin-top:12px" onclick="sendBroadcast()">Отправить всем</button>
     </div>`;
@@ -2538,34 +2471,53 @@ function openStats(){
   statsData = {top:[["item1",5],["item2",3]], months:[["07.2026",35]], months626:[["07.2026",9]], adminStats:[{name:"@admin",curated:10,issued:8,returned:8,rejected:0}], users:[["user",5]], totals:{requests:35,b626:9}, topRejecters:[]};
   navTo("stats");
 }
+function statusColor(val, max){
+  if(val>=max*.8) return "var(--ok)";
+  if(val>=max*.4) return "var(--warn)";
+  return "var(--destructive)";
+}
 SCREENS.stats = () => {
-  const stats=statsData||{};
-  const top=(stats.top||[]).slice(0,5);
-  const admins=(stats.adminStats||[]).slice(0,5);
-  const rejected=stats.topRejecters||[];
-  const best=stats.best||{};
-  const ranking=rows=>`<div class="card stat-ranking">${rows.map(([name,count])=>`<div class="stat-rank"><span>${escHtml(name)}</span><b>${count}</b></div>`).join('')}</div>`;
-  return {body:`
-    ${pageHeading('Статистика','Брони и работа команды.','chart')}
-    <div class="stat-totals">
-      <div class="card"><span class="sub">Заявки на оборудование</span><b>${stats.totals?.requests||0}</b></div>
-      <div class="card"><span class="sub">Брони студии 626</span><b>${stats.totals?.b626||0}</b></div>
+  const s = statsData||{};
+  const topList = (s.top||[]).slice(0,5).map(([item,cnt])=>`<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--sep)"><span>${item}</span><b>${cnt} шт</b></div>`).join("");
+  const adminList = (s.adminStats||[]).slice(0,5).map(a=>{
+    const max = Math.max(a.curated||0, a.issued||0, a.returned||0, a.rejected||0, 1);
+    return `<div class="card" style="margin-bottom:8px">
+      <div style="font-weight:600;margin-bottom:6px">${a.name}</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <span class="pill" style="background:var(--ok)">Курировал: ${a.curated||0}</span>
+        <span class="pill" style="background:var(--warn)">Согласовал: ${a.approved||0}</span>
+        <span class="pill" style="background:var(--info)">Выдал: ${a.issued||0}</span>
+        <span class="pill" style="background:var(--teal)">Принял: ${a.returned||0}</span>
+<span class="pill" style="background:${a.rejected > 0 ? 'var(--destructive)' : 'var(--ok)'}">Откл.: ${a.rejected || 0}</span>      </div>
+    </div>`;
+  }).join("");
+  const topRejList = (s.topRejecters||[]).map((a,i)=>`<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--sep)"><span>${i+1}. ${a.name}</span><b>${a.rejected}</b></div>`).join("");
+  const best = s.best||{};
+  return {
+    body:`
+    <h1 class="big">${uic("chart",22)} Статистика</h1>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div style="text-align:center;flex:1"><div style="font-size:24px;font-weight:700">${s.totals?.requests||0}</div><div class="hud">Заявок</div></div>
+        <div style="text-align:center;flex:1"><div style="font-size:24px;font-weight:700">${s.totals?.b626||0}</div><div class="hud">Броней 626</div></div>
+      </div>
     </div>
-    <h2 class="sec-label">Популярное оборудование</h2>
-    ${top.length?ranking(top.map(([name,count])=>[name,count+' шт.'])):emptyPanel('Данных пока нет.')}
-    <h2 class="sec-label">Активность администраторов</h2>
-    ${admins.length?`<div class="booking-grid">${admins.map(a=>`<article class="card booking-card">
-      <h3 class="booking-title">${escHtml(a.name)}</h3>
-      <div class="stat-metrics">${[['Курировал',a.curated],['Согласовал',a.approved],['Выдал',a.issued],['Принял',a.returned],['Отклонил',a.rejected]].map(([label,count])=>`<span>${label} <b>${count||0}</b></span>`).join('')}</div></article>`).join('')}</div>`:emptyPanel('Данных пока нет.')}
-    ${best.curator||best.issuer||best.returner?`<div class="card stat-ranking">
-      ${[['По курированию',best.curator],['По выдачам',best.issuer],['По возвратам',best.returner]].filter(([,name])=>name).map(([label,name])=>`<div class="stat-rank"><span>${label}</span><b>${escHtml(name)}</b></div>`).join('')}</div>`:''}
-    ${rejected.length?`<h2 class="sec-label">Отклонённые заявки</h2>${ranking(rejected.map(a=>[a.name,a.rejected]))}`:''}
-  `};
+    <div class="sec-label">Топ оборудования</div>
+    <div class="card" style="padding:0 12px">${topList||'<div class="sub">Нет данных</div>'}</div>
+    <div class="sec-label">Активность админов</div>
+    ${adminList||'<div class="card sub">Нет данных</div>'}
+    ${best.curator?`<div class="sub" style="margin-top:4px">🏆 Лучший по курированию: ${best.curator}</div>`:''}
+    ${best.issuer?`<div class="sub">🏆 Лучший по выдачам: ${best.issuer}</div>`:''}
+    ${best.returner?`<div class="sub">🏆 Лучший по возвратам: ${best.returner}</div>`:''}
+    ${topRejList?`<div class="sec-label">Топ по отказам</div><div class="card" style="padding:0 12px">${topRejList}</div>`:''}
+    <button class="mainbtn secondary" style="margin-top:10px" onclick="navTo('seniorHub')">‹ Назад</button>`
+  };
 };
 /* ---- переписки заявок (старший, только просмотр) ---- */
 SCREENS.reqChats = () => ({
   body:`
-    ${pageHeading('Переписки заявок','Откройте заявку, чтобы прочитать сообщения или ответить.','q')}
+    <h1 class="big">Переписки заявок</h1>
+    <p class="sub" style="margin:6px 0 12px">Все заявки и переписки. Старший может отклонить заявку с причиной до выдачи и написать заявителю и куратору.</p>
     ${requests.length? requests.map(r=>`
       <div class="list-item" onclick="navTo('adminReq',{id:${r.id}})">
         <div class="emoji-badge">${uic("box",19)}</div>
@@ -2579,35 +2531,32 @@ SCREENS.problemReturns = () => {
   const list = requests.filter(r=>r.escalated && r.status==="ret");
   return {
     body:`
-      ${pageHeading('Проблемные возвраты','Возвраты, которые кураторы передали старшим.','wrench')}
-      ${list.length?`<div class="booking-grid">${list.map(r=>bookingListCard(r,false,true)).join('')}</div>`
-        :emptyPanel('Проблемных возвратов нет.','','done')}`
+      <h1 class="big">⚠️ Проблемные возвраты</h1>
+      <p class="sub" style="margin:6px 0 12px">Куратор передал возврат старшим. Разберитесь: примите возврат или напишите в чат (ваши сообщения видны красным).</p>
+      ${list.length? list.map(r=>`
+        <div class="list-item" onclick="navTo('adminReq',{id:${r.id}})">
+          <div class="emoji-badge">${uic("box",19)}</div>
+          <div class="grow"><div style="font-weight:600;font-size:14px">${escHtml(r.event)}${unreadBadge(r)}</div>
+          <div class="hud">ID <b>${r.id}</b> · ${r.author.split(" ")[0]} · куратор ${r.curator||"—"}</div></div>
+          ${statusPill(r.status)}
+        </div>
+        ${nextStep(r)}`).join("") : '<div class="card sub">Проблемных возвратов нет ✨</div>'}`
   };
 };
 /* ---- чёрный список (старший) ---- */
-function adminUserIdentity(user){
-  const name=user.name||user.tg||"Пользователь";
-  const initials=name.split(/\s+/).filter(Boolean).slice(0,2).map(word=>word[0]).join("");
-  const meta=[user.tg,user.org,user.dep].filter(value=>value&&value!=="-").join(" · ");
-  return `<div class="admin-user-identity"><span class="avatar" aria-hidden="true">${escHtml(initials)}</span>
-    <div class="grow"><b class="admin-user-name">${escHtml(name)}</b>${meta?`<p class="sub">${escHtml(meta)}</p>`:""}</div></div>`;
-}
-function adminUserStatus(user){
-  const status=user.verified||(user.ok?"ok":"pending");
-  const labels={ok:"Проверен",pending:"На проверке",blocked:"Заблокирован",rejected:"Отклонён"};
-  return `<span class="admin-user-status ${escAttr(status)}">${labels[status]||"Ожидает проверки"}</span>`;
-}
 SCREENS.blacklist = () => {
   const blocked = usersDb.filter(u=>u.verified==='blocked');
   return {
     body:`
-      <header class="admin-people-header"><span class="emoji-badge">${uic("ban",22)}</span><div>
-        <h1 class="big">Чёрный список</h1><p class="sub">Здесь можно вернуть пользователю доступ к бронированию.</p></div></header>
-      ${blocked.length?`<div class="admin-people-grid">${blocked.map(u=>`
-        <article class="card admin-user-card">${adminUserIdentity(u)}
-          ${u.reason?`<div class="admin-block-reason"><b>Причина блокировки</b><p>${escHtml(u.reason)}</p></div>`:""}
-          <button class="btn-sm" onclick="unblockUser(${SRV?u.id:("'"+escJs(u.tg||"")+"'")})">Разблокировать</button>
-        </article>`).join("")}</div>`:`<div class="card admin-people-empty"><span class="emoji-badge">${uic("done",22)}</span><h2>Чёрный список пуст</h2><p class="sub">Заблокированных пользователей пока нет.</p></div>`}`
+      <h1 class="big">${uic("ban",22)} Чёрный список</h1>
+      <p class="sub" style="margin:6px 0 12px">Заблокированные пользователи. Старших в ЧС добавить нельзя.</p>
+      ${blocked.length? blocked.map(u=>`
+        <div class="card">
+          <div class="row"><div class="avatar" style="width:36px;height:36px;font-size:13px">${(u.name||"?").split(" ").map(w=>w[0]).slice(0,2).join("")}</div>
+          <div class="grow"><b style="font-size:14px">${u.name||u.tg||"?"}</b><div class="hud">${u.org||""} ${u.tg||""}</div>
+          ${u.reason?'<div class="sub" style="margin-top:4px">Причина: '+u.reason+'</div>':""}</div></div>
+          <button class="btn-sm ok" style="width:100%;margin-top:10px;padding:11px" onclick="unblockUser(${SRV?u.id:("'"+escJs(u.tg||"")+"'")})">Разблокировать</button>
+        </div>`).join("") : '<div class="card sub">Чёрный список пуст</div>'}`
   };
 };
 function unblockUser(key){
@@ -2760,58 +2709,57 @@ SCREENS.removeEquip = () => {
       ${removed.length?'<div class="sec-label">Скрытые (можно вернуть)</div><div>'+removed.map(s=>'<div class="list-item"><span class="grow" style="font-size:14px">'+escHtml(s)+'</span><button class="btn-sm ok" onclick="equipRestore(\''+escJs(s)+'\')">Вернуть</button></div>').join("")+'</div>':""}`
   };
 };
-function adminUserRoles(){
-  return productionEnabled()?["активист","стажёр","СО/ССФ","production"]:["активист","стажёр","СО/ССФ"];
-}
-SCREENS.adminUsers = () => {
-  const query=userQ.trim().toLowerCase();
-  const people=usersDb.filter(u=>[u.name,u.org,u.tg].some(value=>String(value||"").toLowerCase().includes(query)));
-  return {body:`
-    <header class="admin-people-header"><span class="emoji-badge">${uic("users",22)}</span><div>
-      <h1 class="big">Пользователи</h1><p class="sub">Проверяйте заявки на доступ и управляйте ролями.</p></div></header>
+SCREENS.adminUsers = () => ({
+  body:`
     ${verifQueue.length?`
-      <div class="section-heading"><h2 class="sec-label">Очередь верификации</h2><span class="hud">${verifQueue.length}</span></div>
-      <div class="admin-people-grid">${verifQueue.map(v=>{
-        const selected=v.assignRole||v.role||"активист";
-        return `<article class="card admin-user-card verify-card">
-          ${adminUserIdentity(v)}
-          <div><div class="sub verify-role-label">Роль после проверки</div><div class="admin-role-options" role="group" aria-label="Роль после проверки">
-            ${adminUserRoles().map(rl=>`<button class="chip-btn ${selected===rl?"on":""}" aria-pressed="${selected===rl}" onclick="verifQueue.find(x=>x.id===${v.id}).assignRole='${rl}';render()">${rl}</button>`).join("")}
-          </div></div>
-          <div class="btnrow verify-actions">
-            <button class="btn-sm primary" onclick="verify(${v.id},'ok')">Верифицировать</button>
-            <button class="btn-sm" onclick="rejectModal(${v.id})">Отклонить</button>
-            <button class="btn-sm danger" onclick="banModal(${v.id})">Заблокировать</button>
-          </div>
-        </article>`;
-      }).join("")}</div>`:""}
-    <div class="section-heading"><h2 class="sec-label">Все пользователи</h2><span class="hud">${people.length} из ${usersDb.length}</span></div>
-    <div class="search"><input id="users-search" type="text" maxlength="60" aria-label="Поиск пользователей" placeholder="ФИО, организация или ник" value="${escAttr(userQ)}" oninput="userQ=this.value;renderKeepFocus()"></div>
-    <div class="admin-people-grid admin-people-list">${people.map(u=>`<div class="list-item admin-person" onclick="openUserCard(${usersDb.indexOf(u)})">
-      <div class="grow">${adminUserIdentity(u)}<div class="admin-user-meta">${adminUserStatus(u)}${u.role?`<span class="sub">${escHtml(u.role)}</span>`:""}</div></div>
-      <span class="chev" aria-hidden="true">›</span>
-    </div>`).join("")||`<div class="card admin-people-empty"><span class="emoji-badge">${uic("users",22)}</span>
-      <h2>${query?"Пользователи не найдены":"Пользователей пока нет"}</h2>${query?'<p class="sub">Проверьте имя, ник или название организации.</p><button class="btn-sm" onclick="userQ=\'\';render()">Очистить поиск</button>':""}</div>`}</div>`};
-};
+    <div class="sec-label">⏳ Очередь верификации</div>
+    ${verifQueue.map(v=>`
+      <div class="card" style="border:1px solid color-mix(in srgb,var(--warn) 45%,transparent)">
+        <div class="row"><div class="avatar" style="width:38px;height:38px;font-size:14px">${v.name[0]}</div>
+        <div class="grow"><b style="font-size:14px">${escHtml(v.name)}</b><div class="hud">${escHtml(v.org)} · ${escHtml(v.tg)}${v.role?" · просит: "+v.role:""}</div></div></div>
+        <div class="hud" style="margin:10px 0 5px">РОЛЬ ПРИ ВЕРИФИКАЦИИ (СТАВИТ АДМИН)</div>
+        <div class="row" style="gap:6px">
+          ${["активист","стажёр","СО/ССФ","production"].map(rl=>'<button class="chip-btn '+((v.assignRole||v.role||"активист")===rl?"on":"")+'" onclick="verifQueue.find(x=>x.id==='+v.id+').assignRole=\''+rl+'\';render()">'+rl+'</button>').join("")}
+        </div>
+        <div class="btnrow" style="margin-top:11px">
+          <button class="btn-sm ok grow" onclick="verify(${v.id},'ok')">Верифицировать</button>
+          <button class="btn-sm grow" onclick="rejectModal(${v.id})">Отклонить</button>
+          <button class="btn-sm danger" onclick="banModal(${v.id})">Блок</button>
+        </div>
+      </div>`).join("")}`:""}
+    <div class="sec-label">Все пользователи</div>
+    <div class="search"><input type="text" maxlength="60" placeholder="Поиск по ФИО или организации" value="${userQ}" oninput="userQ=this.value;renderKeepFocus()"></div>
+    <div>${usersDb.filter(u=>!userQ||u.name.toLowerCase().includes(userQ.toLowerCase())||u.org.toLowerCase().includes(userQ.toLowerCase())).map(u=>`
+      <div class="list-item" onclick="openUserCard(${usersDb.indexOf(u)})">
+        <div class="avatar" style="width:34px;height:34px;font-size:12px">${u.name.split(" ").map(w=>w[0]).slice(0,2).join("")}</div>
+        <div class="grow"><div style="font-size:14px;font-weight:500">${escHtml(u.name)}</div>
+        <div class="hud">${u.org} · ${u.dep} · ${u.role}</div></div>
+        <span class="hud">${u.ok?"✓":"⏳"}</span>
+      </div>`).join("")}</div>`
+});
 function openUserCard(i){
   const u = usersDb[i];
   if(!u) return;
+  const roles = ["активист","стажёр","СО/ССФ","production"];
   $("overlay").innerHTML = `
     <div class="sheet-veil" onclick="closeSheet()"></div>
-    <div class="sheet admin-user-sheet" role="dialog" aria-modal="true" aria-labelledby="admin-user-title"><div class="grab"></div>
-      <h3 id="admin-user-title">Карточка пользователя</h3>
-      <div class="card admin-user-card">${adminUserIdentity(u)}${adminUserStatus(u)}</div>
-      <h4 class="sec-label">Роль</h4>
-      <div class="admin-role-options" role="group" aria-label="Роль">
-        ${adminUserRoles().map(rl=>`<button class="chip-btn ${u.role===rl?"on":""}" aria-pressed="${u.role===rl}" onclick="setUserRole(${i},'${rl}')">${rl}</button>`).join("")}
+    <div class="sheet"><div class="grab"></div>
+      <div class="row" style="margin-bottom:10px">
+        <div class="avatar" style="width:40px;height:40px;font-size:14px">${(u.name||"?").split(" ").map(w=>w[0]).slice(0,2).join("")}</div>
+        <div class="grow"><b style="font-size:15px">${u.name||u.tg||"?"}</b><div class="hud">${u.org||""} · ${u.dep||"—"} · ${u.tg||""}</div></div>
+        <span class="hud">${u.ok?"✓":"⏳"}</span>
       </div>
-      <h4 class="sec-label">Доступ к приложению</h4>
-      <div class="btnrow">
+      <div class="sec-label">Роль</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        ${roles.map(rl=>'<button class="chip-btn '+(u.role===rl?"on":"")+'" onclick="setUserRole('+i+',\''+rl+'\')">'+rl+'</button>').join("")}
+      </div>
+      <div class="btnrow" style="margin-top:16px">
         ${u.verified==="blocked"
-          ? '<button class="btn-sm" onclick="unblockUser('+(SRV?u.id:("\'"+escJs(u.tg||"")+"\'"))+')">Разблокировать</button>'
-          : '<button class="btn-sm danger" onclick="banModal('+(SRV?u.id:0)+')">Заблокировать</button>'}
-        <button class="btn-sm danger" onclick="delUser(${i})">Удалить</button>
+          ? '<button class="btn-sm ok grow" style="padding:12px" onclick="unblockUser('+(SRV?u.id:("\'"+escJs(u.tg||"")+"\'"))+')">Разблокировать</button>'
+          : '<button class="btn-sm danger grow" style="padding:12px" onclick="banModal('+(SRV?u.id:0)+')">Заблокировать</button>'}
+        <button class="btn-sm danger grow" style="padding:12px" onclick="delUser(${i})">Удалить</button>
       </div>
+      <p class="sub" style="margin-top:8px">Роль, блокировка и удаление — действия старшего админа.</p>
     </div>`;
 }
 function setUserRole(i, rl){
@@ -2844,11 +2792,11 @@ function verify(id, act, reason){
 function rejectModal(id){
   $("overlay").innerHTML = `
     <div class="modal-veil" onclick="if(event.target===this)this.remove()">
-      <div class="modal admin-access-modal" role="dialog" aria-modal="true" aria-labelledby="reject-user-title">
-        <h3 id="reject-user-title">Отклонить верификацию</h3>
+      <div class="modal">
+        <h3>Отклонить верификацию</h3>
         <p>Пользователь увидит причину и сможет подать заявку заново.</p>
-        <label class="sec-label" for="rej-reason">Причина отказа</label>
-        <textarea id="rej-reason" rows="3" maxlength="200" placeholder="Например: нет в списке участников"></textarea>
+        <div class="sec-label" style="margin-top:0">Причина отказа</div>
+        <input type="text" id="rej-reason" maxlength="200" placeholder="Например: нет в списке участников">
         <div class="acts">
           <button class="btn-sm" onclick="$('overlay').innerHTML=''">Отмена</button>
           <button class="btn-sm danger" onclick="const rr=$('rej-reason')?$('rej-reason').value.trim():'';$('overlay').innerHTML='';verify(${id},'no',rr)">Отклонить</button>
@@ -2877,18 +2825,19 @@ function banBlkNav(d){ const i=MONTHS.findIndex(x=>x.y===banBlk.month.y&&x.m===b
 function drawBanModal(){
   const forever = banBlk.term==="навсегда";
   const ready = forever || !!banBlk.day;
-  const scrollTop=document.querySelector(".admin-ban-modal")?.scrollTop||0;
-  const terms=[["день","1 день"],["неделя","Неделя"],["месяц","Месяц"],["навсегда","Навсегда"]];
   $("overlay").innerHTML = `
     <div class="modal-veil" onclick="if(event.target===this)this.remove()">
-      <div class="modal admin-access-modal admin-ban-modal" role="dialog" aria-modal="true" aria-labelledby="ban-user-title">
-        <h3 id="ban-user-title">${uic("ban",20)} Заблокировать пользователя</h3>
-        <p>Пользователь потеряет доступ к бронированию и увидит причину блокировки.</p>
-        <label class="sec-label" for="ban-reason">Причина</label>
-        <textarea id="ban-reason" rows="2" maxlength="200" placeholder="Опишите причину" oninput="banReasonInput(this)">${escHtml(banBlk.reason)}</textarea>
-        <div class="sec-label" id="ban-term-label">Срок блокировки</div>
-        <div class="slots admin-ban-terms" role="group" aria-labelledby="ban-term-label">
-          ${terms.map(([term,label])=>`<button class="slot ${banBlk.term===term?'sel':''}" aria-pressed="${banBlk.term===term}" onclick="banTermPick('${term}')">${label}</button>`).join("")}
+      <div class="modal" style="max-height:85vh;overflow-y:auto">
+        <h3>🚫 Заблокировать</h3>
+        <p>Пользователь попадёт в чёрный список и увидит контакт для связи.</p>
+        <div class="sec-label" style="margin-top:0">Причина</div>
+        <input type="text" id="ban-reason" maxlength="200" placeholder="Например: фейковый аккаунт" value="${banBlk.reason}" oninput="banReasonInput(this)">
+        <div class="sec-label">Срок</div>
+        <div class="slots" style="grid-template-columns:repeat(4,1fr)">
+          <button class="slot ${banBlk.term==='день'?'sel':''}" onclick="banTermPick('день')">1 день</button>
+          <button class="slot ${banBlk.term==='неделя'?'sel':''}" onclick="banTermPick('неделя')">неделя</button>
+          <button class="slot ${banBlk.term==='месяц'?'sel':''}" onclick="banTermPick('месяц')">месяц</button>
+          <button class="slot ${banBlk.term==='навсегда'?'sel':''}" onclick="banTermPick('навсегда')">навсегда</button>
         </div>
         ${(banBlk.term && !forever) ? calHtml({month:banBlk.month, sel1:banBlk.day, sel2:null, pickFn:"banBlkPick", navFn:"banBlkNav", busyDots:false, minIso:isoPlus(1)}) : ""}
         <div class="acts">
@@ -2897,7 +2846,6 @@ function drawBanModal(){
         </div>
       </div>
     </div>`;
-  document.querySelector(".admin-ban-modal").scrollTop=scrollTop;
 }
 function doBan(id){
   const reason = banBlk.reason.trim();
@@ -2971,12 +2919,6 @@ async function bootApp(){
     applyBoot(d);
     initCalSRV();
     if(d.verified==="blocked") resetTo("blocked");
-    else if(d.features?.adminOnly&&d.isAdmin){
-      if(!openLaunchRequest(d)){
-        role='admin';
-        openLaunchScreen('allRequests', {}, 'adminHub');
-      }
-    }
     else if(d.registered && d.verified==="ok") { if(!openLaunchRequest(d)) openStartPage(d); }
     else if(d.registered && d.verified==="pending") resetTo("regWait");
     else if(d.registered && d.verified==="rejected") resetTo("rejected");
@@ -3042,7 +2984,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 window.addEventListener("beforeunload",stopRealtime);
 </script>
-<script src="admin-requests.js?v=20261107-design"></script>
+<script src="admin-requests.js?v=20261105-layout"></script>
 <script>
 if(IN_TG){
   document.body.classList.add("in-tg");

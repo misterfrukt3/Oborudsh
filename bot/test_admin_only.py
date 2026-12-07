@@ -4,6 +4,7 @@ import json
 import tempfile
 import time
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -22,14 +23,18 @@ class AdminOnlyTest(unittest.IsolatedAsyncioTestCase):
             main, DB_PATH=Path(temp.name) / "test.db", BOT_TOKEN="local-test-token",
             DEV_USER_ID=0, ADMIN_ONLY_MODE=True, ADMIN_IDS={2}, SENIOR_ADMIN_IDS={3},
             EXTRA_ADMIN_IDS={4}, ADMIN_CHAT_ID=0, bot=None,
+            CATALOG_META={"Test camera": {"cat": "Камеры", "total": 1, "level": "", "numbers": [1]}},
+            TOTALS={"Test camera": 1},
         )
         settings.start()
         self.addCleanup(settings.stop)
         main.init_db()
+        main.sync_equipment_units()
 
         with main.db() as connection:
-            connection.execute(
-                "INSERT INTO users (id,name,agreed,verified) VALUES (9,'Test owner',1,'ok')"
+            connection.executemany(
+                "INSERT INTO users (id,name,agreed,verified) VALUES (?,?,1,'ok')",
+                [(2, "Test admin"), (9, "Test owner")],
             )
             connection.execute("INSERT INTO requests (user_id,items,event) VALUES (9,'[]','Test booking')")
 
@@ -71,14 +76,21 @@ class AdminOnlyTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, "ADMIN_ONLY_MODE", False):
             self.assertEqual((await self.post("me", 9)).status, 200)
 
-    async def test_admin_can_approve_existing_request_but_cannot_create_new_ones(self):
+    async def test_admin_can_approve_and_create_bookings_under_normal_rules(self):
         result = await self.post("request/action", 2, id=1, action="approved")
         self.assertEqual(result.status, 200)
         payload = await result.json()
         self.assertEqual(payload["requests"][0]["status"], "approved")
 
-        for route in ("request/create", "626/create", "media-trip"):
-            self.assertEqual((await self.post(route, 3, action="create")).status, 423)
+        today = main.datetime.now(main.MSK).date()
+        day = (today + timedelta(days=14 + (1 - today.weekday()) % 7)).isoformat()
+        equipment = {"d1": day, "d2": day, "t1": "10:00", "t2": "11:00",
+                     "items": [["Test camera", 1]], "event": "New equipment booking"}
+        studio = {"day": day, "slot": "10:00–11:00", "goal": "New studio booking"}
+        for route, fields in (("request/create", equipment), ("626/create", studio)):
+            self.assertEqual((await self.post(route, 9, **fields)).status, 403)
+            result = await self.post(route, 2, **fields)
+            self.assertEqual(result.status, 200, await result.text())
 
     async def test_public_page_reflects_mode(self):
         async with self.client.get("/") as response:
