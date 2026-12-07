@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-admin-only="0">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -60,6 +60,8 @@ const IN_TG = !!(
 /* ================= API (бэкенд) =================
    SRV = ответ бэкенда (роли, данные). null — демо-режим на моках (браузер / бэкенд недоступен). */
 let SRV = null;
+const PUBLIC_ADMIN_ONLY = document.documentElement.dataset.adminOnly === "1";
+function bookingPaused(){ return PUBLIC_ADMIN_ONLY || !!SRV?.features?.adminOnly; }
 async function api(path, body, timeoutMs){
   const controller = timeoutMs && window.AbortController ? new AbortController() : null;
   const timer = controller ? setTimeout(()=>controller.abort(), timeoutMs) : null;
@@ -68,7 +70,11 @@ async function api(path, body, timeoutMs){
       body: JSON.stringify(Object.assign({initData: TG_INIT_DATA}, body||{})),
       signal: controller ? controller.signal : undefined});
     const d = await res.json().catch(()=>({}));
-    if(!res.ok) throw new Error(d.error || ("HTTP "+res.status));
+    if(!res.ok){
+      const error = new Error(d.error || ("HTTP "+res.status));
+      error.code = d.code;
+      throw error;
+    }
     return d;
   }catch(e){
     if(e && e.name==="AbortError") throw new Error("Сервер долго не отвечает");
@@ -934,6 +940,10 @@ SCREENS.regWait = () => ({
   mainbtn: SRV ? mainBtn("Проверить статус","bootApp()","secondary") : mainBtn("На главный (демо)","resetTo('home')","secondary")
 });
 SCREENS.boot = () => ({ body:'<div class="card empty-state"><div class="ico pulse">📦</div><h1 class="big">Оборудыш</h1><p class="sub" style="margin-top:6px">Загрузка…</p></div>' });
+SCREENS.adminOnly = () => ({
+  body:emptyPanel("Оборудыш временно доступен только администраторам",
+    IN_TG ? "Новые заявки пока не принимаются." : "Администраторы могут открыть приложение в Telegram.", "lock")
+});
 SCREENS.bootError = (p) => ({
   body:`<div class="card empty-state"><div class="ico">!</div><h1 class="big">Не удалось загрузить приложение</h1><p class="sub" style="margin-top:6px">Проверьте интернет и попробуйте ещё раз.</p>${p.error?`<p class="sub" style="margin-top:10px">${escHtml(p.error)}</p>`:""}</div>`,
   mainbtn: mainBtn("Повторить","bootApp()")
@@ -994,16 +1004,16 @@ SCREENS.home = () => {
       ${inventory&&inventory.active&&inventory.isParticipant?'<div class="action-big inventory-entry" onclick="navTo(\'inventoryHub\')"><span class="ic">'+uic("doc",24)+'</span><div class="grow"><b>Продолжить инвентаризацию</b><span>'+inventory.summary.checked+' из '+inventory.summary.total+' экземпляров проверено</span></div><span class="chev">›</span></div>':""}
 
       <div class="home-actions">
-        <div class="action-big" onclick="startWizard()">
+        ${!bookingPaused()? `<div class="action-big" onclick="startWizard()">
           <span class="ic">${uic("box",24)}</span>
           <div class="grow"><b>Забронировать оборудование</b><span>Выбрать даты и собрать комплект</span></div>
           <span class="chev">›</span>
-        </div>
-        <div class="action-half" onclick="navTo('studio')"><span class="ic">${uic("studio",24)}</span><div class="grow"><b>Студия 626</b><span class="sub">Посмотреть расписание и забронировать</span></div><span class="chev">›</span></div>
+        </div>` : ""}
+        <div class="action-half" onclick="navTo('studio')"><span class="ic">${uic("studio",24)}</span><div class="grow"><b>Студия 626</b><span class="sub">${bookingPaused()?"Посмотреть расписание":"Посмотреть расписание и забронировать"}</span></div><span class="chev">›</span></div>
       </div>
       ${SHOW_MEDIA_TRIP&&(!SRV || SRV.mediaTrip?.allowed)?`<div class="action-big" onclick="navTo('mediaTrip')"><span class="ic">${uic('box',24)}</span><div class="grow"><b>Медиа выезд</b><span>команды · блоки · рентал</span></div><span class="chev">›</span></div>`:''}
 
-      ${readDraft()?'<div class="card draft-card"><div class="grow"><b>Черновик заявки</b><p class="sub">Даты, корзина и детали сохранены.</p></div><div class="btnrow"><button class="btn-sm primary" onclick="restoreDraft()">Продолжить</button><button class="btn-sm" onclick="clearDraft();render()">Удалить</button></div></div>':""}
+      ${!bookingPaused()&&readDraft()?'<div class="card draft-card"><div class="grow"><b>Черновик заявки</b><p class="sub">Даты, корзина и детали сохранены.</p></div><div class="btnrow"><button class="btn-sm primary" onclick="restoreDraft()">Продолжить</button><button class="btn-sm" onclick="clearDraft();render()">Удалить</button></div></div>':""}
       <div class="section-heading"><h2 class="sec-label grow">Мои активные брони</h2><span class="section-count">${active.length+my626.length}</span></div>
       ${active.length||my626.length?`<div class="booking-grid">${active.map(r=>bookingListCard(r)).join('')}${my626.map(b=>bookingListCard(b,true)).join('')}</div>`
         :emptyPanel('Активных броней пока нет','Здесь появятся заявки на оборудование и студию 626.','calendar')}
@@ -1612,7 +1622,7 @@ SCREENS.reqDetail = ({id}) => {
       </div><p class="sub" style="margin-top:8px;padding:0 4px">Редактирование доступно до выдачи. Изменённую заявку нужно согласовать заново.</p>`:""}
       ${r.me&&['new','curator','approved'].includes(r.status)?`<button class="btn-sm danger" style="margin-top:14px" onclick="cancelReq(${r.id})">Отменить с причиной</button><p class="sub">Отмена доступна до выдачи оборудования.</p>`:''}
       ${r.status==="issued"?(equipmentSundayError()?`<div class="kit-warn">${equipmentSundayError()}</div>`:mainBtn("🔁 Сдать оборудование","startReturn("+r.id+")")):""}
-      ${["closed","rejected","canceled"].includes(r.status)?mainBtn("🔁 Повторить заявку","repeatReq("+r.id+")","secondary"):""}`,
+      ${!bookingPaused()&&["closed","rejected","canceled"].includes(r.status)?mainBtn("🔁 Повторить заявку","repeatReq("+r.id+")","secondary"):""}`,
     after: ()=>markRead("req", id)
   };
 };
@@ -1745,7 +1755,7 @@ SCREENS.studio = () => {
         </section>
         <section><h2 class="sec-label">Занятость студии</h2><div class="card studio-availability">${days}</div></section>
       </div>`,
-    mainbtn:mainBtn("Забронировать 626","start626()")
+    mainbtn:bookingPaused()?"":mainBtn("Забронировать 626","start626()")
   };
 };
 function start626(){
@@ -2961,6 +2971,12 @@ async function bootApp(){
     applyBoot(d);
     initCalSRV();
     if(d.verified==="blocked") resetTo("blocked");
+    else if(d.features?.adminOnly&&d.isAdmin){
+      if(!openLaunchRequest(d)){
+        role='admin';
+        openLaunchScreen('allRequests', {}, 'adminHub');
+      }
+    }
     else if(d.registered && d.verified==="ok") { if(!openLaunchRequest(d)) openStartPage(d); }
     else if(d.registered && d.verified==="pending") resetTo("regWait");
     else if(d.registered && d.verified==="rejected") resetTo("rejected");
@@ -2968,6 +2984,7 @@ async function bootApp(){
     startRealtime();
   }catch(e){
     SRV = null;
+    if(e.code==="admin_only"){ resetTo("adminOnly"); return; }
     if(IN_TG){
       resetTo("bootError", {error:(e && e.message) || "Неизвестная ошибка"});
       return;
@@ -2992,7 +3009,13 @@ async function refreshLive(){
     const revision=await api("revision");
     if(String(revision.revision)===_revision)return;
     const d=await api("me");applyBoot(d);render();
-  }catch(e){}finally{_refreshing=false;}
+  }catch(e){
+    if(e.code==="admin_only"){
+      SRV=null;
+      stopRealtime();
+      resetTo("adminOnly");
+    }
+  }finally{_refreshing=false;}
 }
 function startPolling(){
   if(_pollT)return;
@@ -3039,6 +3062,10 @@ if(IN_TG){
   }
   resetTo("boot", {});
   bootApp();
+} else if(PUBLIC_ADMIN_ONLY){
+  document.querySelector(".proto-bar").style.display = "none";
+  syncAppViewport();
+  resetTo("adminOnly");
 } else {
   /* браузер: кликабельный прототип на моках, регламент — первый экран */
   try {

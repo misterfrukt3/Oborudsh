@@ -93,6 +93,9 @@ def env_bool(name: str, default: bool = False) -> bool:
 
 
 ENABLE_PRODUCTION_ROLE = env_bool("ENABLE_PRODUCTION_ROLE")
+ADMIN_ONLY_MODE = env_bool("ADMIN_ONLY_MODE")
+ADMIN_ONLY_MESSAGE = "Оборудыш временно доступен только администраторам."
+BOOKING_PAUSED_MESSAGE = "Новые заявки временно не принимаются."
 GOOGLE_SHEETS_ENABLED = env_bool("GOOGLE_SHEETS_ENABLED")
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "").strip()
 GOOGLE_SERVICE_ACCOUNT_JSON_B64 = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON_B64", "").strip()
@@ -1348,7 +1351,7 @@ def boot_payload(uid: int) -> dict:
         "ok": True, "isAdmin": adm, "isSenior": sen,
         "mediaTrip": MEDIA_TRIP.payload(uid),
         "revision": db_revision(),
-        "features": {"productionRole": ENABLE_PRODUCTION_ROLE},
+        "features": {"productionRole": ENABLE_PRODUCTION_ROLE, "adminOnly": ADMIN_ONLY_MODE},
         "registered": bool(u and u["agreed"]),
         "verified": u["verified"] if u else "none",
         "blockReason": (u["block_reason"] if u else "") or "",
@@ -1833,13 +1836,20 @@ async def sse_broadcast() -> None:
 
 def auth(handler):
     async def wrapped(request: web.Request):
-        before = db_revision()
         body = await request.json()
         tg_user = check_init_data(body.get("initData", ""))
         if not tg_user and DEV_USER_ID:
             tg_user = {"id": DEV_USER_ID, "username": "dev", "first_name": "Dev"}
         if not tg_user:
             return jerr("Не удалось проверить подпись Telegram. Откройте приложение из Telegram.", 401)
+        if ADMIN_ONLY_MODE:
+            if not is_admin(tg_user["id"]):
+                return web.json_response({"error": ADMIN_ONLY_MESSAGE, "code": "admin_only"}, status=403)
+            if handler.__name__ in ("api_req_create", "api_626_create") or (
+                handler.__name__ == "api_media_trip" and body.get("action") == "create"
+            ):
+                return jerr(BOOKING_PAUSED_MESSAGE, 423)
+        before = db_revision()
         touch_user(tg_user)
         if handler.__name__ in ("api_req_action", "api_626_action", "api_req_update", "api_time_change", "api_booking_time", "api_appeal_action"):
             async with ACTION_LOCK:
@@ -2209,6 +2219,8 @@ async def api_events(request: web.Request):
         tg_user = {"id": DEV_USER_ID, "username": "dev", "first_name": "Dev"}
     if not tg_user:
         raise web.HTTPUnauthorized(text="Telegram initData required")
+    if ADMIN_ONLY_MODE and not is_admin(tg_user["id"]):
+        raise web.HTTPForbidden(text=ADMIN_ONLY_MESSAGE)
     touch_user(tg_user)
     response = web.StreamResponse(status=200, headers={
         "Content-Type": "text/event-stream",
@@ -4247,6 +4259,9 @@ async def serve_static(request: web.Request):
     if not file.is_file():
         raise web.HTTPNotFound()
 
+    if ADMIN_ONLY_MODE and file == WEBAPP_DIR / "index.html":
+        html = file.read_text(encoding="utf-8").replace('data-admin-only="0"', 'data-admin-only="1"', 1)
+        return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
     resp = web.FileResponse(file)
     if file.suffix == ".html":
         resp.headers["Cache-Control"] = "no-cache"  # чтобы правки долетали без очистки кэша
@@ -4315,11 +4330,16 @@ async def send_legacy_invites() -> dict:
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message) -> None:
+    if ADMIN_ONLY_MODE and not is_admin(message.from_user.id):
+        await message.answer(ADMIN_ONLY_MESSAGE, reply_markup=ReplyKeyboardRemove())
+        return
     welcome = (
         "Привет! Это «Оборудыш» — бронирование съёмочного оборудования "
         "и студии 626 Media BMSTU.\n\n"
         "Всё происходит в приложении — открывай:"
     )
+    if ADMIN_ONLY_MODE:
+        welcome = "Откройте «Оборудыш», чтобы работать с текущими заявками."
     start_message = await message.answer(
         "Открываю обновлённый Оборудыш…",
         reply_markup=ReplyKeyboardRemove(),
@@ -4603,6 +4623,9 @@ async def any_private(message: Message) -> None:
     if fchat is not None:
         await message.answer(f"id этого канала/чата: <code>{fchat.id}</code>\n"
                              f"Впишите его в ADMIN_CHAT_ID в .env и перезапустите бота.", parse_mode="HTML")
+        return
+    if ADMIN_ONLY_MODE and not is_admin(user_id):
+        await message.answer(ADMIN_ONLY_MESSAGE)
         return
     await message.answer("Я только открываю приложение и присылаю уведомления. Всё остальное - внутри:",
                          reply_markup=app_button())
