@@ -1350,7 +1350,7 @@ def boot_payload(uid: int) -> dict:
         "ok": True, "isAdmin": adm, "isSenior": sen,
         "mediaTrip": MEDIA_TRIP.payload(uid),
         "revision": db_revision(),
-        "features": {"productionRole": ENABLE_PRODUCTION_ROLE},
+        "features": {"productionRole": ENABLE_PRODUCTION_ROLE, "adminOnly": ADMIN_ONLY_MODE},
         "registered": bool(u and u["agreed"]),
         "verified": u["verified"] if u else "none",
         "blockReason": (u["block_reason"] if u else "") or "",
@@ -3141,15 +3141,18 @@ async def api_req_action(request, body, uid):
         _log_action(uid, "requests", rid, "issue")
         await notify(owner, tx.equipment_issued_message(rid, items, r["dto"], comment, CATALOG_META))
     elif action == "return":
+        received_by_admin = ADMIN_ONLY_MODE and r["status"] == "issued"
         if r['review_pending']:
             return jerr('Сначала согласуйте изменённый состав заявки.')
-        if r["status"] != "ret":
+        if r["status"] != "ret" and not received_by_admin:
             return jerr("Принять возврат можно только после сдачи пользователем.")
         if not curator_or_senior:
             return jerr("Принять возврат может только куратор заявки или старший.", 403)
+        if r["escalated"] and not is_senior(uid):
+            return jerr("Этот возврат уже передан старшим.")
         if comment and not is_senior(uid):
             with db() as c:
-                c.execute("UPDATE requests SET escalated=1 WHERE id=?", (rid,))
+                c.execute("UPDATE requests SET status='ret', escalated=1 WHERE id=?", (rid,))
                 c.execute(
                     "INSERT INTO messages(kind, ref, sender, text, tm, role) "
                     "VALUES('req',?,?,?,?,'admin')",
@@ -3162,15 +3165,14 @@ async def api_req_action(request, body, uid):
                 f"⚠️ Проблемный возврат по заявке ID {rid}: «{comment}». Подробности в приложении."
             )
         else:
-            if r["escalated"] and not is_senior(uid):
-                return jerr("Этот возврат уже передан старшим.")
             with db() as c:
                 c.execute(
                     "UPDATE requests SET status='closed', escalated=0, "
                     "returned_at=COALESCE(returned_at, ?), returned_by=? WHERE id=?",
                     (now_str(), uid, rid),
                 )
-            _push_hist("requests", rid, "closed")
+            note = "Принял оборудование без фото заявителя · " + _disp_user(uid) if received_by_admin else ""
+            _push_hist("requests", rid, "closed", " · ".join(filter(None, (note, comment))))
             _log_action(uid, "requests", rid, "return_closed")
             enqueue_request_scores(rid)
             await notify(owner, f"✅ Возврат по заявке ID {rid} принят, заявка закрыта. Спасибо!")
@@ -3286,13 +3288,15 @@ async def api_626_action(request, body, uid):
         _log_action(uid, "b626", bid, "curator")
         await notify(owner, f"По брони 626 №{bid} назначен куратор {_disp_user(uid)}.")
     elif action == "closed":
-        if b["status"] != "ret":
+        received_by_admin = ADMIN_ONLY_MODE and b["status"] == "approved" and studio_started(b)
+        if b["status"] != "ret" and not received_by_admin:
             return jerr("Завершить можно только бронь после сдачи.")
-        if not curator_or_senior:
+        if not is_admin(uid) or not curator_or_senior:
             return jerr("Завершить бронь может её куратор или старший.", 403)
         with db() as c:
             c.execute("UPDATE b626 SET status='closed' WHERE id=?", (bid,))
-        _push_hist("b626", bid, "closed", comment)
+        note = "Принял аудиторию без фото заявителя · " + _disp_user(uid) if received_by_admin else ""
+        _push_hist("b626", bid, "closed", " · ".join(filter(None, (note, comment))))
         _log_action(uid, "b626", bid, "closed")
         if b["curator"]:
             enqueue_score(
@@ -3983,80 +3987,57 @@ async def monthly_digest() -> None:
         log.warning("monthly digest failed: %s", e)
 
 
-def digest_request_line(row, users, direction, day, hm):
-    owner = _disp_user_from(users, row['user_id'])
-    curator = md_escape(_disp_user_from(users, row['curator'])) if row['curator'] else '**БЕЗ КУРАТОРА**'
-    state = {'new':'не согласована','curator':'не согласована','approved':'согласована',
-             'issued':'выдана','ret':'фото сданы, ждёт приёма'}[row['status']]
-    if row['review_pending']:
-        state += ', состав требует повторного согласования'
-    items = ', '.join(f'{md_escape(short)} × {qty}' for short, qty in json.loads(row['items'] or '[]'))
-    return f"**{direction} · {day} {hm} · ID {row['id']}**\n{md_escape(owner)} · {md_escape(row['event'])}\nКуратор: {curator} · {state}\n{items}"
-
-
 async def daily_digest(award_score: bool = False, period='evening') -> None:
-    """Утром — сегодня; вечером — завтра и невыданное. Без автоотмен."""
     if bot is None or not ADMIN_CHAT_ID:
         return
     now = datetime.now(MSK)
-    today = now.strftime('%Y-%m-%d')
-    target = (now + timedelta(days=period != 'morning')).strftime('%Y-%m-%d')
+    morning = period == 'morning'
+    today = now.date()
+    target = (today if morning else today + timedelta(days=1)).isoformat()
+    label = 'сегодня' if morning else 'завтра'
+    best = None
     with db() as c:
-        requests = c.execute("SELECT * FROM requests WHERE status IN ('new','curator','approved','issued','ret') ORDER BY dfrom_iso,tfrom,id").fetchall()
-        rooms = c.execute("SELECT * FROM b626 WHERE status IN ('new','approved','ret') ORDER BY day,slot,id").fetchall()
-        users = {r['id']:r for r in c.execute('SELECT id,name,username FROM users')}
-        actions = c.execute("SELECT admin_id,kind,action,COUNT(*) n FROM actions WHERE ts LIKE ?||'%' GROUP BY admin_id,kind,action",(today,)).fetchall()
-    sections = [f"# {'Утренняя' if period == 'morning' else 'Вечерняя'} сводка Оборудыша\n" + now.strftime('%d.%m.%Y, %H:%M') + ' · Москва']
-    events = []
-    for r in requests:
-        if r['dfrom_iso'] == target and r['status'] in ('new','curator','approved'):
-            events.append((r['tfrom'],r['id'],digest_request_line(r,users,'Выдача',target,r['tfrom'])))
-        if r['dto_iso'] == target:
-            events.append((r['tto'],r['id'],digest_request_line(r,users,'Возврат',target,r['tto'])))
-    label = 'сегодня' if period == 'morning' else 'завтра'
-    sections.append(f"## Выдачи и возвраты на {label} · {target}\n" + ('\n\n'.join(e[2] for e in sorted(events)) or 'Выдач и возвратов нет.'))
-    room_lines = []
-    for b in rooms:
-        if b['day'] != target:
-            continue
-        curator = md_escape(_disp_user_from(users,b['curator'])) if b['curator'] else '**БЕЗ КУРАТОРА**'
-        room_lines.append(f"**626 №{b['id']} · {md_escape(b['slot'])}** · {md_escape(_disp_user_from(users,b['user_id']))}\n{md_escape(b['goal'])}\nКуратор: {curator} · {ST_LABEL.get(b['status'],b['status'])}")
-    sections.append(f'## 626 на {label}\n' + ('\n\n'.join(room_lines) or 'Броней нет.'))
-    if period != 'morning':
-        missed = [digest_request_line(r,users,'Не выдано',r['dfrom_iso'],r['tfrom']) for r in requests
-                  if r['status'] in ('new','curator','approved') and parse_dt(r['dfrom_iso'],r['tfrom']) and parse_dt(r['dfrom_iso'],r['tfrom']) <= now]
-        sections.append('## Не выданы к назначенному времени\n' + ('\n\n'.join(missed) or 'Таких заявок нет.'))
-    attention = [digest_request_line(r,users,'Заявка',r['dfrom_iso'],r['tfrom']) for r in requests
-                 if not r['curator'] or r['status'] in ('new','curator') or r['review_pending']]
-    for b in rooms:
-        if b['status'] == 'new' or not b['curator']:
-            curator = md_escape(_disp_user_from(users,b['curator'])) if b['curator'] else '**БЕЗ КУРАТОРА**'
-            attention.append(f"**626 №{b['id']} · {b['day']} {md_escape(b['slot'])}**\nКуратор: {curator} · {ST_LABEL.get(b['status'],b['status'])}")
-    sections.append('## Без согласования или куратора\n' + ('\n\n'.join(attention) or 'Таких заявок нет.'))
-    totals = {}
-    for row in actions:
-        stats = totals.setdefault(row["admin_id"], {"k": 0, "s": 0, "v": 0, "p": 0, "o": 0, "a": 0})
-        key = ({"curator": "k", "approved": "s", "issue": "v", "return_closed": "p", "rejected": "o"}.get(row["action"])
-               if row["kind"] == "requests" else ("a" if row["kind"] == "b626" else None))
-        if row['kind']=='b626' and row['action']=='approved':
-            key='s'
-        if key:
-            stats[key] += row["n"]
-    admin_text = "_\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u0439 \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u043d\u0435 \u0431\u044b\u043b\u043e_\n"
-    if totals:
-        best_id, best = max(totals.items(), key=lambda item: (sum(item[1].values()), -item[0]))
-        name = _disp_user_from(users, best_id)
-        admin_text = (f"*{md_escape(name)}*\n"
-                      f"\u041a\u0443\u0440\u0438\u0440\u043e\u0432\u0430\u043b: {best['k']} \u00b7 \u0412\u044b\u0434\u0430\u043b: {best['v']} \u00b7 "
-                      f"Согласовал: {best['s']} · "
-                      f"\u041f\u0440\u0438\u043d\u044f\u043b: {best['p']} \u00b7 \u041e\u0442\u043a\u0430\u0437\u0430\u043b: {best['o']} \u00b7 626: {best['a']}\n")
-        if award_score and period != 'morning':
-            enqueue_score(f"daily_admin:{today}", best_id, "daily_admin", today,
-                          SCORE_DAILY_ADMIN, f"Админ дня {today}")
-
-    if period != 'morning':
-        sections.append('## Админ дня\n' + admin_text)
-    await send_rich_markdown(ADMIN_CHAT_ID,sections)
+        requests = c.execute(
+            "SELECT status, dfrom_iso, dto_iso, tfrom, curator, review_pending FROM requests "
+            "WHERE status IN ('new','curator','approved','issued','ret')"
+        ).fetchall()
+        rooms = c.execute(
+            "SELECT status, day, curator FROM b626 WHERE status IN ('new','approved','ret')"
+        ).fetchall()
+        if award_score and not morning:
+            best = c.execute(
+                "SELECT admin_id FROM actions WHERE ts LIKE ?||'%' AND "
+                "(kind='b626' OR (kind='requests' AND "
+                "action IN ('curator','approved','issue','return_closed','rejected'))) "
+                "GROUP BY admin_id ORDER BY COUNT(*) DESC, admin_id LIMIT 1",
+                (today.isoformat(),),
+            ).fetchone()
+    pending_issue = [r for r in requests if r['status'] in ('new', 'curator', 'approved')]
+    awaiting_approval = sum(r['status'] in ('new', 'curator') or bool(r['review_pending']) for r in requests)
+    awaiting_approval += sum(b['status'] == 'new' for b in rooms)
+    active = requests + rooms
+    lines = [
+        f"Выдач {label} по плану — {sum(r['dfrom_iso'] == target for r in pending_issue)}",
+        f"Возвратов {label} по плану — {sum(r['dto_iso'] == target for r in requests)}",
+        f"Броней 626 {label} — {sum(b['day'] == target for b in rooms)}",
+        f"Ждут согласования — {awaiting_approval}",
+        f"Без куратора — {sum(not row['curator'] for row in active)}",
+        f"Ждут приёма возврата или сдачи 626 — {sum(row['status'] == 'ret' for row in active)}",
+    ]
+    if not morning:
+        missed = sum(
+            planned <= now for r in pending_issue
+            if (planned := parse_dt(r['dfrom_iso'], r['tfrom'])) is not None
+        )
+        lines.append(f"Не выданы к сроку — {missed}")
+    if best:
+        enqueue_score(f"daily_admin:{today}", best["admin_id"], "daily_admin", today.isoformat(),
+                      SCORE_DAILY_ADMIN, f"Админ дня {today}")
+    title = 'Утренняя' if morning else 'Вечерняя'
+    await send_rich_markdown(ADMIN_CHAT_ID, [
+        f"# {title} сводка Оборудыша · {now:%d.%m.%Y}",
+        "\n".join(f"• {line}" for line in lines),
+    ])
 
 
 def weekly_backup() -> None:

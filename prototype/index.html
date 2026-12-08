@@ -628,7 +628,9 @@ function nextStep(o,studio=false){
     else if(o.status==='new')action=studio?'Согласуйте или отклоните бронь':'Согласуйте или отклоните заявку';
     else if(!o.curator)action="Возьмите в кураторство";
     else if(o.status==="curator")action="Согласуйте или отклоните заявку";
-    else if(o.status==="ret")action="Проверьте фото и примите возврат";
+    else if(o.status==="ret")action=o.escalated?"Проблемный возврат передан старшим":"Проверьте фото и примите возврат";
+    else if(SRV?.features?.adminOnly&&o.status==="issued")action="Примите оборудование после возврата";
+    else if(SRV?.features?.adminOnly&&studio&&o.status==="approved"&&Date.now()>=startAt)action="Проверьте аудиторию и завершите бронь после съёмки";
     else if(o.status==="approved"&&!studio)action="Выдайте "+start;
   }
   return `<div class="next-step"><b>${escHtml(action)}</b><div class="booking-time">${escHtml(deadline)}</div><div class="sub">Куратор: ${escHtml(o.curator||"ещё не назначен")}</div></div>`;
@@ -1791,11 +1793,14 @@ function submit626(){
 }
 SCREENS.studioDetail = ({id}) => {
   const b = bookings626.find(x=>x.id===id);
+  const directClose = SRV?.features?.adminOnly && b.status==="approved" && studioStarted(b);
+  const canClose = isAdminNow() && (myCur(b)||isSeniorNow()) && (b.status==="ret"||directClose);
   const term = ["rejected","canceled"].includes(b.status);
-  const idx = FLOW626.indexOf(b.status);
+  const flow = b.status==="closed" && !b.history.some(h=>h[0]==="ret") ? FLOW626.filter(st=>st!=="ret") : FLOW626;
+  const idx = flow.indexOf(b.status);
   const tl = term
     ? b.history.map((h,i)=>`<div class="tl-step ${i<b.history.length-1?"done":"now"}"><span class="n"></span><div class="t" style="${i===b.history.length-1?"color:var(--destructive)":""}">${ST626[h[0]].l}</div><div class="d">${escHtml(h[1])}</div></div>`).join("")
-    : FLOW626.map((st,i)=>{
+    : flow.map((st,i)=>{
         const h = b.history.find(x=>x[0]===st);
         return `<div class="tl-step ${i<idx?"done":i===idx?"now":"pending"}"><span class="n"></span><div class="t">${ST626[st].l}</div>${h?'<div class="d">'+escHtml(h[1])+"</div>":""}</div>`;
       }).join("");
@@ -1832,15 +1837,15 @@ SCREENS.studioDetail = ({id}) => {
       ${timeChangeBanner('626',b)}
       ${bookingAdminControls('626',b)}
       ${["approved","ret"].includes(b.status)?(b.curator?(myCur(b)||isSeniorNow()?`<button class="btn-sm" onclick="release626(${b.id})">Сменить куратора</button>`:""):((SRV?SRV.isAdmin:role!=="user")?`<button class="btn-sm" onclick="take626(${b.id})">Стать куратором</button>`:"")):""}
-      ${(b.me && ["new","approved"].includes(b.status))?`<div class="btnrow" style="margin-top:14px">
+      ${(b.me && !canClose && ["new","approved"].includes(b.status))?`<div class="btnrow" style="margin-top:14px">
         ${b.status==="approved"?'<button class="btn-sm ok grow" style="padding:12px" onclick="handover626('+b.id+')">Сдать аудиторию</button>':""}
       </div>`:""}
-      ${(b.status==="ret" && (myCur(b) || isSeniorNow()))?mainBtn("Завершить бронь","close626("+b.id+")"):""}`,
+      ${canClose?mainBtn("Завершить бронь","close626("+b.id+")"):""}`,
     after: ()=>markRead("626", b.id)
   };
 };
 function close626(id){
-  confirmModal("Завершить бронь 626?","Аудитория принята, бронь уйдёт в архив.",()=>{
+  confirmModal("Завершить бронь 626?","Подтвердите, что вы проверили аудиторию после съёмки.",()=>{
     if(SRV){ srvDo("626/action",{id, action:"closed"}, ()=>{ render(); toast("Бронь 626 завершена"); }); return; }
     const b = bookings626.find(x=>x.id===id);
     b.status="closed"; b.history.push(["closed","02.07, "+new Date().toTimeString().slice(0,5)]);
@@ -2048,6 +2053,7 @@ function take626(id){
 }
 SCREENS.adminReq = ({id}) => {
   const r = requests.find(x=>x.id===id);
+  const directReturn = SRV?.features?.adminOnly && r.status==="issued";
   let actions = "";
   if(r.status==='new'){
     actions=mainBtn('Согласовать заявку',"adminAct("+id+",'approved')",'',!!r.timeChange);
@@ -2061,9 +2067,9 @@ SCREENS.adminReq = ({id}) => {
     actions = '<div class="mainbtn-wrap"><div style="pointer-events:auto"><button class="mainbtn" onclick="openIssue('+id+')">🟢 Выдать оборудование</button><button class="mainbtn secondary" style="margin-top:8px" onclick="adminAct('+id+',\'uncurator\')">Снять с себя кураторство</button></div></div>';
   } else if(r.status==="approved"){
     actions = '<div class="mainbtn-wrap"><div class="card" style="pointer-events:auto;text-align:center"><span class="sub">Куратор: '+escHtml(r.curator)+'</span></div></div>';
-  } else if(r.status==="issued"){
+  } else if(r.status==="issued"&&!directReturn){
     actions = '<div class="mainbtn-wrap"><div style="pointer-events:auto"><div class="card" style="text-align:center"><span class="sub">Ждём сдачу оборудования пользователем</span></div>' + (myCur(r)?'<button class="mainbtn secondary" style="margin-top:8px" onclick="adminAct('+id+',\'uncurator\')">Снять с себя кураторство</button>':'') + '</div></div>';
-  } else if(r.status==="ret"){
+  } else if(r.status==="ret"||directReturn){
     const canAccept = myCur(r) || isSeniorNow();
     const accept = !canAccept ? '<div class="card" style="pointer-events:auto;text-align:center"><span class="sub">Куратор: '+escHtml(r.curator)+'</span></div>'
       : (r.escalated && !isSeniorNow()) ? '<div class="card" style="pointer-events:auto;text-align:center"><span class="sub">⛔ Проблемный возврат передан старшим</span></div>'
@@ -2072,7 +2078,7 @@ SCREENS.adminReq = ({id}) => {
   }
   if(r.timeChange)actions=mainBtn('Ожидаем изменения времени','', 'secondary',true);
   if(r.reviewPending)actions=mainBtn('Согласовать изменённый состав',"adminAct("+id+",'approved')");
-  if(equipmentSundayError()&&['approved','ret'].includes(r.status)&&myCur(r)&&!r.reviewPending){
+  if(equipmentSundayError()&&(['approved','ret'].includes(r.status)||directReturn)&&myCur(r)&&!r.reviewPending){
     actions='<div class="mainbtn-wrap"><div style="pointer-events:auto"><button class="mainbtn secondary" disabled>'+equipmentSundayError()+'</button>'+(!r.escalated?'<button class="mainbtn secondary" style="margin-top:8px" onclick="adminAct('+id+',\'uncurator\')">Снять с себя кураторство</button>':'')+'</div></div>';
   }
   const chat = `
@@ -2249,7 +2255,7 @@ function drawIssue(r){
     <div class="sheet-veil" onclick="closeSheet()"></div>
     <div class="sheet"><div class="grab"></div>
       <h3>${issueCheck.isReturn?"🔁 Приём возврата":"🟢 Выдача"} · ID ${r.id}</h3>
-      <p class="sub" style="margin-bottom:10px">Отметьте каждую позицию. № экземпляра предложен автоматически — тап по номеру, чтобы сменить.${issueCheck.isReturn?"":" Нет в наличии — уберите позицию крестиком."}</p>
+      <p class="sub" style="margin-bottom:10px">${issueCheck.isReturn?"Сверьте комплект и номера экземпляров перед приёмом.":"Отметьте каждую позицию. Нажмите на номер, чтобы заменить автоматически выбранный экземпляр. Если позиции нет в наличии, уберите её крестиком."}</p>
       ${!issueCheck.isReturn?Object.entries(issueHeldUnits).flatMap(([short,units])=>units.map(u=>`<div class="kit-warn">${escHtml(short)} №${u.num}: у ${escHtml(u.holder)} · заявка ${u.requestId}, возврат ещё не принят</div>`)).join(""):""}
       ${issueCheck.items.map(i=>{ const es=escJs(i[0]); return `
         <div class="check-row ${issueCheck.done[i[0]]?"on":""}" ${chkA(issueCheck.done[i[0]])} onclick="issueCheck.done['${es}']=!issueCheck.done['${es}'];drawIssue(requests.find(x=>x.id===${r.id}))">
@@ -2260,7 +2266,7 @@ function drawIssue(r){
         </div>`; }).join("")||'<p class="sub" style="padding:8px 0">Все позиции убраны — добавьте хотя бы одну или отклоните заявку.</p>'}
       ${issueCheck.isReturn?"":'<button class="btn-sm" style="width:100%;margin-top:8px" onclick="issueAddSheet('+r.id+')">➕ Добавить позицию</button>'}
       ${issueCheck.changed?'<div class="kit-warn">Состав изменён. Сначала сохраните его и согласуйте заявку заново, затем выдайте оборудование.</div>':""}
-      <div class="sec-label">Комментарий ${issueCheck.isReturn?"(заполнен → заявка уйдёт старшим)":"(увидит пользователь)"}</div>
+      <div class="sec-label">${issueCheck.isReturn?(isSeniorNow()?"Комментарий к возврату":"Проблема при возврате"):"Комментарий для пользователя"}</div>
       <input type="text" id="issue-comm" maxlength="300" placeholder="Необязательно">
       <button class="mainbtn" style="margin-top:14px" ${all?"":"disabled"} onclick="doIssue()">${issueCheck.isReturn?"Принять возврат":issueCheck.changed?'Сохранить состав на согласование':"Выдать"}</button>
     </div>`;
@@ -2281,7 +2287,7 @@ function doIssue(){
       items:(!isRet && issueCheck.changed) ? issueCheck.items : undefined,
       nums:!isRet ? issueCheck.nums : undefined},
       ()=>{ $("overlay").innerHTML=""; render();
-        toast(isRet ? (comm ? "📷 Есть комментарий — возврат ушёл старшим" : "✅ Возврат принят, заявка закрыта")
+        toast(isRet ? (comm && !isSeniorNow() ? "Возврат передан старшим" : "Возврат принят, заявка закрыта")
                     : "🟢 Выдано. Пользователю ушёл список."); });
     return;
   }

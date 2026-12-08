@@ -253,27 +253,81 @@ class BookingPolicyTest(unittest.TestCase):
             self.assertIsNone(main._meta_get('digest_morning_date'))
             self.assertEqual(main._meta_get('digest_date'),'2030-06-04')
 
-    def test_digest_lists_times_both_directions_curator_and_missed_issuance(self):
+    def test_admin_only_allows_direct_return_and_keeps_return_checks(self):
+        ref = self.request(status='issued', curator=2)
+        action = {'id': ref, 'action': 'return'}
+        with main.db() as c:
+            c.execute("UPDATE requests SET issued_by=2,review_pending=1 WHERE id=?", (ref,))
+        with patch.object(main, 'ADMIN_ONLY_MODE', True):
+            self.assertEqual(self.call(main.api_req_action, action, 2).status, 400)
+            with main.db() as c:
+                c.execute("UPDATE requests SET review_pending=0 WHERE id=?", (ref,))
+            self.assertEqual(self.call(main.api_req_action, action, 4).status, 403)
+            self.assertEqual(self.call(main.api_req_action, action, 2).status, 200)
+            self.assertNotEqual(self.call(main.api_req_action, action, 2).status, 200)
+        row = self.state(ref)
+        self.assertEqual((row['status'], row['returned_by']), ('closed', 2))
+        self.assertTrue(row['returned_at'])
+        self.assertIn('без фото заявителя', row['history'])
+        self.assertEqual(main.held_units(self.short), [])
+        with main.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM score_events").fetchone()[0], 1)
+
+    def test_direct_return_can_be_escalated_without_releasing_equipment(self):
+        ref = self.request(status='issued', curator=2)
+        action = {'id': ref, 'action': 'return'}
+        with patch.object(main, 'ADMIN_ONLY_MODE', False):
+            self.assertEqual(self.call(main.api_req_action, action, 2).status, 400)
+        with patch.object(main, 'ADMIN_ONLY_MODE', True):
+            self.assertEqual(self.call(main.api_req_action, {**action, 'comment': 'Комплект неполный'}, 2).status, 200)
+            row = self.state(ref)
+            self.assertEqual((row['status'], row['escalated']), ('ret', 1))
+            self.assertTrue(main.held_units(self.short))
+            self.assertEqual(self.call(main.api_req_action, action, 2).status, 400)
+            self.assertEqual(self.call(main.api_req_action, action, 3).status, 200)
+
+    def test_admin_only_allows_closing_a_started_studio_booking(self):
+        ref = self.studio(day='2030-06-04', status='approved', curator=2)
+        action = {'id': ref, 'action': 'closed'}
+        with patch.object(main, 'ADMIN_ONLY_MODE', True):
+            self.assertEqual(self.call(main.api_626_action, action, 2).status, 400)
+            Clock.current = datetime(2030, 6, 4, 22, tzinfo=main.MSK)
+            self.assertEqual(self.call(main.api_626_action, action, 4).status, 403)
+            with patch.object(main, 'ADMIN_ONLY_MODE', False):
+                self.assertEqual(self.call(main.api_626_action, action, 2).status, 400)
+            self.assertEqual(self.call(main.api_626_action, action, 2).status, 200)
+        with main.db() as c:
+            row = c.execute("SELECT status,history FROM b626 WHERE id=?", (ref,)).fetchone()
+        self.assertEqual(row['status'], 'closed')
+        self.assertIn('без фото заявителя', row['history'])
+
+    def test_daily_digest_contains_counts_without_booking_details(self):
         Clock.current=datetime(2030,6,4,8,tzinfo=main.MSK)
-        ref=self.request(status='new',day='2030-06-04',start='10:17',end='11:43')
-        missed=self.request(status='approved',curator=2,day='2030-06-03')
-        tomorrow=self.request(status='approved',curator=4,day='2030-06-05')
+        self.request(status='new',day='2030-06-04',start='10:17',end='11:43')
+        self.request(status='approved',curator=2,day='2030-06-03')
+        self.request(status='approved',curator=4,day='2030-06-05')
+        self.request(status='ret',curator=2,day='2030-06-04')
+        self.request(status='closed',day='2030-06-04')
+        self.studio(day='2030-06-04',status='new',curator=None)
         fake=SimpleNamespace()
         with patch.object(main,'bot',fake),patch.object(main,'ADMIN_CHAT_ID',99),patch.object(main,'send_rich_markdown',new=AsyncMock()) as send:
             asyncio.run(main.daily_digest(period='morning'))
             morning='\n'.join(send.call_args.args[1])
-            self.assertIn(f'Выдача · 2030-06-04 10:17 · ID {ref}',morning)
-            self.assertIn(f'Возврат · 2030-06-04 11:43 · ID {ref}',morning)
-            self.assertIn('БЕЗ КУРАТОРА',morning)
-            self.assertNotIn('Не выдано',morning)
+            self.assertIn('Выдач сегодня по плану — 1', morning)
+            self.assertIn('Возвратов сегодня по плану — 2', morning)
+            self.assertIn('Броней 626 сегодня — 1', morning)
+            self.assertIn('Ждут согласования — 2', morning)
+            self.assertIn('Без куратора — 2', morning)
+            self.assertIn('Ждут приёма возврата или сдачи 626 — 1', morning)
+            self.assertNotIn('Не выданы к сроку', morning)
             Clock.current=datetime(2030,6,4,22,tzinfo=main.MSK)
             asyncio.run(main.daily_digest())
             evening='\n'.join(send.call_args.args[1])
-            self.assertIn(f'Не выдано · 2030-06-03 10:00 · ID {missed}',evening)
-            self.assertIn('Куратор Два',evening)
-            self.assertIn(f'Выдача · 2030-06-05 10:00 · ID {tomorrow}',evening)
-            self.assertIn('Другой Админ',evening)
-            self.assertNotIn('без куратора уже',evening)
+            self.assertIn('Выдач завтра по плану — 1', evening)
+            self.assertIn('Возвратов завтра по плану — 1', evening)
+            self.assertIn('Не выданы к сроку — 2', evening)
+            for detail in ('ID ', '10:17', '11:43', 'Съёмка', 'Куратор Два', 'Другой Админ'):
+                self.assertNotIn(detail, morning + evening)
 
     def test_migration_preserves_existing_issued_requests_and_is_repeatable(self):
         ref=self.request(status='issued',curator=2)
