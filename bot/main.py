@@ -25,6 +25,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from html import escape
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -36,6 +37,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     InputMediaPhoto,
     InputRichMessage,
+    LinkPreviewOptions,
     MenuButtonWebApp,
     Message,
     ReplyKeyboardRemove,
@@ -3995,49 +3997,73 @@ async def daily_digest(award_score: bool = False, period='evening') -> None:
     today = now.date()
     target = (today if morning else today + timedelta(days=1)).isoformat()
     label = 'сегодня' if morning else 'завтра'
-    best = None
     with db() as c:
         requests = c.execute(
-            "SELECT status, dfrom_iso, dto_iso, tfrom, curator, review_pending FROM requests "
-            "WHERE status IN ('new','curator','approved','issued','ret')"
+            "SELECT id, admin_msg, status, dfrom_iso, dto_iso, tfrom, tto, curator, review_pending "
+            "FROM requests WHERE status IN ('new','curator','approved','issued','ret') ORDER BY id"
         ).fetchall()
         rooms = c.execute(
-            "SELECT status, day, curator FROM b626 WHERE status IN ('new','approved','ret')"
+            "SELECT id, admin_msg, status, day, slot, goal, curator "
+            "FROM b626 WHERE status IN ('new','approved','ret') ORDER BY id"
         ).fetchall()
-        if award_score and not morning:
-            best = c.execute(
-                "SELECT admin_id FROM actions WHERE ts LIKE ?||'%' AND "
-                "(kind='b626' OR (kind='requests' AND "
-                "action IN ('curator','approved','issue','return_closed','rejected'))) "
-                "GROUP BY admin_id ORDER BY COUNT(*) DESC, admin_id LIMIT 1",
-                (today.isoformat(),),
-            ).fetchone()
-    pending_issue = [r for r in requests if r['status'] in ('new', 'curator', 'approved')]
-    awaiting_approval = sum(r['status'] in ('new', 'curator') or bool(r['review_pending']) for r in requests)
-    awaiting_approval += sum(b['status'] == 'new' for b in rooms)
-    active = requests + rooms
-    lines = [
-        f"Выдач {label} по плану — {sum(r['dfrom_iso'] == target for r in pending_issue)}",
-        f"Возвратов {label} по плану — {sum(r['dto_iso'] == target for r in requests)}",
-        f"Броней 626 {label} — {sum(b['day'] == target for b in rooms)}",
-        f"Ждут согласования — {awaiting_approval}",
-        f"Без куратора — {sum(not row['curator'] for row in active)}",
-        f"Ждут приёма возврата или сдачи 626 — {sum(row['status'] == 'ret' for row in active)}",
+        best = c.execute(
+            "SELECT admin_id FROM actions WHERE ts LIKE ?||'%' AND "
+            "(kind='b626' OR (kind='requests' AND "
+            "action IN ('curator','approved','issue','return_closed','rejected'))) "
+            "GROUP BY admin_id ORDER BY COUNT(*) DESC, admin_id LIMIT 1",
+            (today.isoformat(),),
+        ).fetchone()
+
+    channel_id = str(ADMIN_CHAT_ID)
+    channel_path = channel_id[4:] if channel_id.startswith('-100') else ''
+
+    def card_link(row, prefix='ID '):
+        label = f"{prefix}{row['id']}"
+        if channel_path and row['admin_msg'] and row['admin_msg'] > 0:
+            return f'<a href="https://t.me/c/{channel_path}/{row["admin_msg"]}">{label}</a>'
+        return label
+
+    def timed_requests(rows, field):
+        for row in sorted(rows, key=lambda row: (not row[field], row[field] or '', row['id'])):
+            time_label = escape(row[field] or 'время не указано')
+            yield f"{card_link(row)}, {time_label}"
+
+    issues = [r for r in requests if r['dfrom_iso'] == target and r['status'] in ('new', 'curator', 'approved')]
+    returns = [r for r in requests if r['dto_iso'] == target]
+    without_curator = [card_link(r) for r in requests if not r['curator']]
+    without_curator += [card_link(b, '626 №') for b in rooms if not b['curator']]
+    awaiting_approval = [
+        card_link(r) for r in requests if r['status'] in ('new', 'curator') or r['review_pending']
     ]
-    if not morning:
-        missed = sum(
-            planned <= now for r in pending_issue
-            if (planned := parse_dt(r['dfrom_iso'], r['tfrom'])) is not None
-        )
-        lines.append(f"Не выданы к сроку — {missed}")
-    if best:
+    awaiting_approval += [card_link(b, '626 №') for b in rooms if b['status'] == 'new']
+    studio = sorted((b for b in rooms if b['day'] == target), key=lambda b: (b['slot'] or '', b['id']))
+    studio_lines = []
+    for booking in studio:
+        slot = (booking['slot'] or 'время не указано').replace('–', '-').replace('—', '-')
+        goal = ' '.join((booking['goal'] or '').split())
+        studio_lines.append(escape(f"{slot}, {goal}" if goal else slot))
+
+    if best and award_score and not morning:
         enqueue_score(f"daily_admin:{today}", best["admin_id"], "daily_admin", today.isoformat(),
                       SCORE_DAILY_ADMIN, f"Админ дня {today}")
-    title = 'Утренняя' if morning else 'Вечерняя'
-    await send_rich_markdown(ADMIN_CHAT_ID, [
-        f"# {title} сводка Оборудыша · {now:%d.%m.%Y}",
-        "\n".join(f"• {line}" for line in lines),
-    ])
+    admin = escape(_disp_user(best['admin_id'])) if best else '—'
+    sections = [
+        (f"↪️ Выдачи {label}:", list(timed_requests(issues, 'tfrom'))),
+        (f"🔄 Возвраты {label}:", list(timed_requests(returns, 'tto'))),
+        ("🟠 Заявки без куратора:", without_curator),
+        ("🔴 Заявки без согласования:", awaiting_approval),
+        (f"Брони 626 на {label}:", studio_lines),
+    ]
+    blocks = [
+        f"<b>{title}</b>\n" + ("\n".join(f"— {line}" for line in lines) if lines else "—")
+        for title, lines in sections
+    ]
+    blocks.append(f"<b>Админ дня:</b> {admin}")
+    for chunk in _rich_chunks(blocks, limit=3900):
+        await bot.send_message(
+            ADMIN_CHAT_ID, chunk, parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
 
 
 def weekly_backup() -> None:

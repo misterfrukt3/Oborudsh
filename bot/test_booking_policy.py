@@ -301,33 +301,47 @@ class BookingPolicyTest(unittest.TestCase):
         self.assertEqual(row['status'], 'closed')
         self.assertIn('без фото заявителя', row['history'])
 
-    def test_daily_digest_contains_counts_without_booking_details(self):
-        Clock.current=datetime(2030,6,4,8,tzinfo=main.MSK)
-        self.request(status='new',day='2030-06-04',start='10:17',end='11:43')
-        self.request(status='approved',curator=2,day='2030-06-03')
-        self.request(status='approved',curator=4,day='2030-06-05')
-        self.request(status='ret',curator=2,day='2030-06-04')
-        self.request(status='closed',day='2030-06-04')
-        self.studio(day='2030-06-04',status='new',curator=None)
-        fake=SimpleNamespace()
-        with patch.object(main,'bot',fake),patch.object(main,'ADMIN_CHAT_ID',99),patch.object(main,'send_rich_markdown',new=AsyncMock()) as send:
+    def test_daily_digest_links_to_channel_messages_and_keeps_requested_order(self):
+        Clock.current = datetime(2030, 6, 4, 8, tzinfo=main.MSK)
+        late = self.request(status='new', day='2030-06-04', start='13:17', end='14:43')
+        early = self.request(status='approved', curator=2, day='2030-06-04', start='09:17', end='10:43')
+        tomorrow = self.request(status='approved', curator=4, day='2030-06-05')
+        room = self.studio(day='2030-06-04', status='new', curator=None)
+        with main.db() as c:
+            c.execute("UPDATE requests SET admin_msg=? WHERE id=?", (901, late))
+            c.execute("UPDATE requests SET admin_msg=? WHERE id=?", (904, tomorrow))
+            c.execute("UPDATE b626 SET admin_msg=902,slot='16:00–17:30',goal='Art & Factory' WHERE id=?", (room,))
+            c.execute("UPDATE users SET username='test_admin' WHERE id=2")
+        main._log_action(2, 'requests', early, 'approved')
+
+        fake = SimpleNamespace(send_message=AsyncMock())
+        chat_id = -1001234567890
+        with patch.object(main, 'bot', fake), patch.object(main, 'ADMIN_CHAT_ID', chat_id):
             asyncio.run(main.daily_digest(period='morning'))
-            morning='\n'.join(send.call_args.args[1])
-            self.assertIn('Выдач сегодня по плану — 1', morning)
-            self.assertIn('Возвратов сегодня по плану — 2', morning)
-            self.assertIn('Броней 626 сегодня — 1', morning)
-            self.assertIn('Ждут согласования — 2', morning)
-            self.assertIn('Без куратора — 2', morning)
-            self.assertIn('Ждут приёма возврата или сдачи 626 — 1', morning)
-            self.assertNotIn('Не выданы к сроку', morning)
-            Clock.current=datetime(2030,6,4,22,tzinfo=main.MSK)
+            morning = fake.send_message.call_args.args[1]
+            self.assertEqual(fake.send_message.call_args.args[0], chat_id)
+            self.assertEqual(fake.send_message.call_args.kwargs['parse_mode'], 'HTML')
+            self.assertTrue(fake.send_message.call_args.kwargs['link_preview_options'].is_disabled)
+            self.assertIn(f'↪️ Выдачи сегодня:</b>\n— ID {early}, 09:17', morning)
+            self.assertIn(f'🔄 Возвраты сегодня:</b>\n— ID {early}, 10:43', morning)
+            link = f'<a href="https://t.me/c/1234567890/901">ID {late}</a>'
+            room_link = f'<a href="https://t.me/c/1234567890/902">626 №{room}</a>'
+            expected = (
+                f'<b>↪️ Выдачи сегодня:</b>\n— ID {early}, 09:17\n— {link}, 13:17\n\n'
+                f'<b>🔄 Возвраты сегодня:</b>\n— ID {early}, 10:43\n— {link}, 14:43\n\n'
+                f'<b>🟠 Заявки без куратора:</b>\n— {link}\n— {room_link}\n\n'
+                f'<b>🔴 Заявки без согласования:</b>\n— {link}\n— {room_link}\n\n'
+                '<b>Брони 626 на сегодня:</b>\n— 16:00-17:30, Art &amp; Factory\n\n'
+                '<b>Админ дня:</b> @test_admin'
+            )
+            self.assertEqual(morning, expected)
+
+            Clock.current = datetime(2030, 6, 4, 22, tzinfo=main.MSK)
             asyncio.run(main.daily_digest())
-            evening='\n'.join(send.call_args.args[1])
-            self.assertIn('Выдач завтра по плану — 1', evening)
-            self.assertIn('Возвратов завтра по плану — 1', evening)
-            self.assertIn('Не выданы к сроку — 2', evening)
-            for detail in ('ID ', '10:17', '11:43', 'Съёмка', 'Куратор Два', 'Другой Админ'):
-                self.assertNotIn(detail, morning + evening)
+            evening = fake.send_message.call_args.args[1]
+            self.assertIn(f'↪️ Выдачи завтра:</b>\n— <a href="https://t.me/c/1234567890/904">ID {tomorrow}</a>, 10:00', evening)
+            self.assertIn('Брони 626 на завтра:</b>\n—', evening)
+            self.assertIn('<b>Админ дня:</b> @test_admin', evening)
 
     def test_migration_preserves_existing_issued_requests_and_is_repeatable(self):
         ref=self.request(status='issued',curator=2)

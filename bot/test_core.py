@@ -319,13 +319,10 @@ class CoreRulesTest(unittest.TestCase):
 
         class FakeBot:
             def __init__(self):
-                self.rich = []
+                self.messages = []
 
-            async def send_rich_message(self, chat_id, rich_message):
-                self.rich.append((chat_id, rich_message))
-
-            async def send_message(self, chat_id, text):
-                raise AssertionError("plain fallback should not be used")
+            async def send_message(self, chat_id, text, **kwargs):
+                self.messages.append((chat_id, text, kwargs))
 
         old_bot, old_chat = main.bot, main.ADMIN_CHAT_ID
         fake = FakeBot()
@@ -339,7 +336,7 @@ class CoreRulesTest(unittest.TestCase):
             daily = c.execute("SELECT COUNT(*) n FROM score_events WHERE event_id=?",
                               ("daily_admin:" + today,)).fetchone()["n"]
         self.assertEqual(daily, 1)
-        self.assertTrue(fake.rich)
+        self.assertEqual(len(fake.messages), 2)
         self.assertTrue(main.enqueue_score("626:9:1", 1, "626", 9, Decimal("0.05"), "626"))
         self.assertFalse(main.enqueue_score("626:9:1", 1, "626", 9, Decimal("0.05"), "626"))
 
